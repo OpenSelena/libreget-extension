@@ -1,6 +1,6 @@
 {
   "name": "libreget-extension",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "Official browser companion extension for LibreGet (Chrome, Edge, Firefox, Brave)",
   "type": "module",
   "scripts": {

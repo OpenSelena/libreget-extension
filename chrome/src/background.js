@@ -415,10 +415,10 @@ async function handleSendToApp(msg) {
 
   let cookies = null;
   try {
-    const platformCookies = noteId ? null : await extractCookiesForPlatform(platform);
+    const platformCookies = capture ? null : await extractCookiesForPlatform(platform);
     if (platformCookies && platformCookies.length > 0) {
       cookies = platformCookies;
-    } else if (!noteId) {
+    } else if (!capture) {
       const cookieMap = new Map();
 
       const cdnCookies = await chrome.cookies.getAll({ url });
@@ -483,7 +483,7 @@ async function handleSendToApp(msg) {
   else if (msg.contentType) message.contentType = msg.contentType;
   if (msg.headers) message.headers = msg.headers;
   if (typeof msg.openApp === "boolean") message.openApp = msg.openApp;
-  message.pageUrl = referer || "";
+  message.pageUrl = msg.referer || "";
   message.userAgent = navigator.userAgent;
 
   try {

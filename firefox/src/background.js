@@ -14,7 +14,12 @@ import {
 } from "./deep-search-toggle.js";
 import { loadH264State, isH264Enabled, isBlock60, setH264 } from "./h264-toggle.js";
 import { registerContextMenu, getContextMenuId } from "./context-menu.js";
-import { loadOpenAppState, isOpenAppEnabled } from "./open-app-toggle.js";
+import {
+  OPEN_APP_STORAGE_KEY,
+  loadOpenAppState,
+  isOpenAppEnabled,
+  syncOpenAppState,
+} from "./open-app-toggle.js";
 import { openLibregetScheme } from "./send-via-scheme.js";
 import { isSyntheticManifestUrl } from "./synthetic-manifest.js";
 import {
@@ -81,6 +86,9 @@ if (chrome.alarms?.onAlarm) {
 if (chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
+    if (changes?.[OPEN_APP_STORAGE_KEY]) {
+      syncOpenAppState(changes[OPEN_APP_STORAGE_KEY].newValue);
+    }
     const change = changes?.[STORAGE_KEY_TOKEN];
     if (!change) return;
     const newToken = typeof change.newValue === "string" ? change.newValue.trim() : "";
@@ -127,6 +135,7 @@ registerSnifferListeners(onMediaDetected);
 loadSnifferState().catch(() => {});
 loadDeepSearchState().catch(() => {});
 loadH264State().catch(() => {});
+loadOpenAppState().catch(() => {});
 restoreMedia().catch(() => {});
 registerContextMenu();
 
@@ -179,12 +188,13 @@ if (menusApi?.onClicked) {
     }
     if (!url) return;
 
+    const openApp = await loadOpenAppState().catch(() => isOpenAppEnabled());
     const result = await handleSendToApp({
       type: "sendToLibreGet",
       url,
       platform: "generic",
       referer: tab?.url || "",
-      openApp: isOpenAppEnabled(),
+      openApp,
     });
 
     if (result.ok) {
@@ -209,12 +219,13 @@ if (chrome.commands && chrome.commands.onCommand) {
       if (!tab?.url) return;
       const detected = detectSupportedMediaUrl(tab.url);
       if (detected?.supported) {
+        const openApp = await loadOpenAppState().catch(() => isOpenAppEnabled());
         const result = await handleSendToApp({
           type: "sendToLibreGet",
           url: tab.url,
           platform: detected.platform,
           referer: tab.url,
-          openApp: isOpenAppEnabled(),
+          openApp,
         });
         if (result?.ok && tab.id !== undefined) {
           actionFeedback.showSuccessBadge(tab.id);

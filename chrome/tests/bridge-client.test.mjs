@@ -290,3 +290,24 @@ test("every bridge request refuses redirects", async () => {
     "/v1/cookies": "error",
   });
 });
+
+async function pairMethods(postStatus) {
+  const methods = [];
+  const fetchImpl = async (url, init) => {
+    if (!url.endsWith("/v1/pair")) return { ok: true, json: async () => ({ ok: true }) };
+    methods.push(init.method);
+    const status = init.method === "POST" ? postStatus : 200;
+    return { ok: status === 200, status, json: async () => ({ ok: true, token: "tok" }) };
+  };
+  const result = await autoPair({ fetchImpl, storage: fakeStorage(), force: true });
+  return { methods, reason: result.reason };
+}
+
+test("autoPair falls back to GET for a desktop app that only answers GET", async () => {
+  assert.deepEqual(await pairMethods(405), { methods: ["POST", "GET"], reason: "paired" });
+});
+
+test("autoPair does not retry with GET after any other answer", async () => {
+  assert.deepEqual(await pairMethods(200), { methods: ["POST"], reason: "paired" });
+  assert.deepEqual(await pairMethods(403), { methods: ["POST"], reason: "window-closed" });
+});

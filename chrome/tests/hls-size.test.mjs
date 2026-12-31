@@ -85,7 +85,7 @@ test("estimateTotalBytes returns null rather than a wrong number", () => {
 test("estimateHlsSize multiplies the sampled average by the segment count", async () => {
   const seen = [];
   const fetchImpl = async (url, init) => {
-    seen.push({ url, method: init?.method ?? "GET" });
+    seen.push({ url, method: init?.method ?? "GET", redirect: init?.redirect });
     if (url.endsWith("master.m3u8")) return fakeResponse({ body: MEDIA_PLAYLIST });
     return fakeResponse({ contentLength: "1000000" });
   };
@@ -93,6 +93,20 @@ test("estimateHlsSize multiplies the sampled average by the segment count", asyn
   const total = await estimateHlsSize("https://cdn.example.com/live/master.m3u8", { fetchImpl });
   assert.equal(total, 3_000_000);
   assert.equal(seen.filter(r => r.method === "HEAD").length, 3);
+  assert.ok(seen.every(r => r.redirect === "error"));
+});
+
+test("estimateHlsSize skips non-http(s) manifests and segments", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    return fakeResponse({ body: "#EXTM3U\n#EXTINF:10.0,\nfile:///etc/passwd\n#EXTINF:10.0,\nhttps://cdn.example.com/ok.ts" });
+  };
+  assert.equal(await estimateHlsSize("file:///tmp/test.m3u8", { fetchImpl }), null);
+  assert.equal(calls.length, 0);
+
+  await estimateHlsSize("https://cdn.example.com/live.m3u8", { fetchImpl });
+  assert.ok(!calls.some(u => u.startsWith("file:")));
 });
 
 test("estimateHlsSize samples at most sampleCount segments", async () => {

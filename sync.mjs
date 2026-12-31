@@ -9,9 +9,7 @@ const CHROME = path.join(__dirname, "chrome");
 const FIREFOX = path.join(__dirname, "firefox");
 
 const SHARED = [
-  "src/action-click.js",
   "src/action-feedback.js",
-  "src/action-title.js",
   "src/background.js",
   "src/blocked-hosts.js",
   "src/bridge-client.js",
@@ -31,15 +29,12 @@ const SHARED = [
   "src/h264ify-60.js",
   "src/h264ify.js",
   "src/header-allowlist.js",
-  "src/header-cache.js",
   "src/hls-grouping.js",
   "src/hls-size.js",
   "src/media-list.js",
-  "src/media-signature.js",
   "src/media-sniffer.js",
   "src/open-app-toggle.js",
   "src/send-via-scheme.js",
-  "src/site-adapters.js",
   "src/sniffer-filters.js",
   "src/sniffer-storage.js",
   "src/sniffer-toggle.js",

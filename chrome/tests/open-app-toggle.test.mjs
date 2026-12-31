@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 
 function makeChromeStub(storage = {}) {
   const backing = { ...storage };
@@ -60,13 +59,13 @@ test("setOpenAppEnabled and syncOpenAppState update cached state", async () => {
   assert.equal(mod.syncOpenAppState(undefined), true);
 });
 
-test("background.js hydrates openApp on wake, click, command, and storage change", () => {
-  const bg = fs.readFileSync(new URL("../src/background.js", import.meta.url), "utf8");
-
-  assert.match(bg, /changes\?\.\[OPEN_APP_STORAGE_KEY\]/);
-  assert.match(bg, /syncOpenAppState\(changes\[OPEN_APP_STORAGE_KEY\]\.newValue\)/);
-  assert.match(bg, /\nloadOpenAppState\(\)\.catch\(\(\) => \{\}\);/);
-  const awaits = bg.match(/await loadOpenAppState\(\)/g) ?? [];
-  assert.equal(awaits.length, 2);
-  assert.doesNotMatch(bg, /openApp:\s*isOpenAppEnabled\(\)/);
+test("loadOpenAppState hydrates once and tracks storage changes", async () => {
+  const backing = { libreget_open_app_on_download: false };
+  globalThis.chrome = makeChromeStub(backing);
+  const mod = await loadModuleFresh();
+  assert.equal(await mod.loadOpenAppState(), false);
+  assert.equal(mod.syncOpenAppState(true), true);
+  assert.equal(mod.isOpenAppEnabled(), true);
+  assert.equal(mod.syncOpenAppState(false), false);
+  assert.equal(mod.isOpenAppEnabled(), false);
 });

@@ -285,6 +285,39 @@
     "message": "Achado na página"
   },
   "popup_manifest_gone": {
-    "message": "Essa playlist foi achada numa página que já recarregou — abra de novo"
+    "message": "Essa playlist foi achada numa página que já recarregou. Abra de novo"
+  },
+  "popup_open_app_short": {
+    "message": "Abrir o app"
+  },
+  "popup_deep_search_short": {
+    "message": "Busca profunda"
+  },
+  "popup_h264_short": {
+    "message": "Forçar H.264"
+  },
+  "popup_settings": {
+    "message": "Configurações"
+  },
+  "popup_internal_title": {
+    "message": "Esta página não pode ser analisada"
+  },
+  "popup_internal_hint": {
+    "message": "Abra um site para detectar vídeos e áudio."
+  },
+  "popup_err_unauthorized": {
+    "message": "O pareamento expirou. Abra as Configurações para parear de novo."
+  },
+  "popup_open_settings": {
+    "message": "Abrir Configurações"
+  },
+  "popup_err_timeout": {
+    "message": "O LibreGet demorou demais para responder. Confira a fila no app antes de tentar de novo."
+  },
+  "popup_err_rejected": {
+    "message": "O LibreGet recusou a solicitação."
+  },
+  "popup_sent_via_link": {
+    "message": "Enviado por link (sem cookies)"
   }
 }

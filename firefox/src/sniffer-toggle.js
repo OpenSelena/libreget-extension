@@ -4,8 +4,8 @@ const WILDCARD_ORIGINS = ["*://*/*"];
 let enabled = true;
 
 // Resolves once the stored flag has actually been read. The webRequest
-// listeners are registered synchronously — that is what lets an incoming
-// request wake a terminated service worker at all — so they can fire before
+// listeners are registered synchronously: that is what lets an incoming
+// request wake a terminated service worker at all, so they can fire before
 // this settles. They capture optimistically against the default, and the
 // decision to *keep* what they captured is deferred until this promise
 // answers. Without it, a user who turned detection off still gets whatever
@@ -53,9 +53,11 @@ export async function requestWildcardHostPermission() {
   }
 }
 
-export async function setSnifferEnabled(value) {
+export async function setSnifferEnabled(value, { requestPermission = true } = {}) {
   if (value) {
-    const granted = await requestWildcardHostPermission();
+    const granted = requestPermission
+      ? await requestWildcardHostPermission()
+      : await hasWildcardHostPermission();
     if (!granted) {
       enabled = false;
       statePromise = Promise.resolve(false);

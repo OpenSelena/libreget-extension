@@ -286,5 +286,38 @@
   },
   "popup_manifest_gone": {
     "message": "Esa lista se encontró en una página que ya se recargó: ábrela de nuevo"
+  },
+  "popup_open_app_short": {
+    "message": "Abrir la app"
+  },
+  "popup_deep_search_short": {
+    "message": "Búsqueda profunda"
+  },
+  "popup_h264_short": {
+    "message": "Forzar H.264"
+  },
+  "popup_settings": {
+    "message": "Ajustes"
+  },
+  "popup_internal_title": {
+    "message": "Esta página no se puede analizar"
+  },
+  "popup_internal_hint": {
+    "message": "Abre un sitio web para detectar vídeos y audio."
+  },
+  "popup_err_unauthorized": {
+    "message": "La vinculación caducó. Abre Ajustes para volver a vincular."
+  },
+  "popup_open_settings": {
+    "message": "Abrir Ajustes"
+  },
+  "popup_err_timeout": {
+    "message": "LibreGet tardó demasiado en responder. Revisa la cola de la app antes de reintentar."
+  },
+  "popup_err_rejected": {
+    "message": "LibreGet rechazó la solicitud."
+  },
+  "popup_sent_via_link": {
+    "message": "Enviado por enlace (sin cookies)"
   }
 }

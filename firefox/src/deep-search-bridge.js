@@ -16,26 +16,57 @@
   const MESSAGE_SOURCE = "libreget-deep-search";
   const MESSAGE_KIND = "manifest";
   const MAX_MANIFESTS = 64;
+  // Keeps every manifest under desktop v1.0.1's 2 MiB JSON body limit after escaping.
+  const MAX_MANIFEST_BYTES = 1_500_000;
+  const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+  const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
 
   if (typeof chrome === "undefined" || !chrome.runtime) return;
 
   // Insertion-ordered, so the first key is always the oldest entry.
   const manifests = new Map();
+  let totalBytes = 0;
 
-  function rememberManifest(url, text) {
-    if (typeof url !== "string" || url === "") return;
-    if (typeof text !== "string" || text === "") return;
-    // Re-inserting moves the entry to the end, keeping it away from eviction.
-    if (manifests.has(url)) manifests.delete(url);
-    manifests.set(url, text);
-    while (manifests.size > MAX_MANIFESTS) {
-      const oldest = manifests.keys().next().value;
-      manifests.delete(oldest);
+  function byteLength(text) {
+    return encoder ? encoder.encode(text).byteLength : text.length * 2;
+  }
+
+  function isAllowedManifestUrl(raw) {
+    if (typeof raw !== "string" || raw === "") return false;
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
     }
   }
 
+  function deleteManifest(url) {
+    const existing = manifests.get(url);
+    if (typeof existing === "string") {
+      totalBytes -= byteLength(existing);
+      manifests.delete(url);
+    }
+  }
+
+  function rememberManifest(url, text) {
+    if (!isAllowedManifestUrl(url)) return false;
+    if (typeof text !== "string" || text === "") return false;
+    const size = byteLength(text);
+    if (size > MAX_MANIFEST_BYTES) return false;
+    // Re-inserting moves the entry to the end, keeping it away from eviction.
+    if (manifests.has(url)) deleteManifest(url);
+    manifests.set(url, text);
+    totalBytes += size;
+    while (manifests.size > MAX_MANIFESTS || totalBytes > MAX_TOTAL_BYTES) {
+      const oldest = manifests.keys().next().value;
+      deleteManifest(oldest);
+    }
+    return true;
+  }
+
   function getManifestText(url) {
-    if (typeof url !== "string" || url === "") return null;
+    if (!isAllowedManifestUrl(url)) return null;
     const text = manifests.get(url);
     return typeof text === "string" ? text : null;
   }
@@ -62,17 +93,18 @@
     if (data.kind !== MESSAGE_KIND) return;
 
     const url = typeof data.url === "string" ? data.url : "";
-    if (url === "") return;
+    if (!isAllowedManifestUrl(url)) return;
     const text = typeof data.text === "string" && data.text !== "" ? data.text : null;
-    if (text) rememberManifest(url, text);
+    const stored = text ? rememberManifest(url, text) : false;
+    if (!stored && url.startsWith("https://deep-search.libreget.invalid/")) return;
 
     notifyBackground({
       type: "deep-search-media",
       url,
       format: data.format === "dash" ? "dash" : "hls",
-      hasManifest: Boolean(text),
-      textLength: text ? text.length : 0,
-      pageUrl: typeof data.pageUrl === "string" ? data.pageUrl : location.href,
+      hasManifest: stored,
+      textLength: stored && text ? text.length : 0,
+      pageUrl: location.href,
     });
   }
 

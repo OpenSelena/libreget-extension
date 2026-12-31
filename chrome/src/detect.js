@@ -223,7 +223,7 @@ function parseTwitch(url, segments) {
 
   const twitchNonChannel = ["directory", "settings", "downloads", "jobs", "turbo", "store", "inventory", "wallet", "subscriptions", "friends", "prime"];
   if (segments[0] && !twitchNonChannel.includes(segments[0])) {
-    return "video"; // live stream — downloadable via yt-dlp
+    return "video"; // live stream, downloadable via yt-dlp
   }
 
   return "unknown";

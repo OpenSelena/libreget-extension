@@ -15,3 +15,14 @@ export function isListableMedia(entry, minBytes = DIRECT_MEDIA_MIN_BYTES) {
   if (isManifestEntry(entry)) return true;
   return Number(entry.contentLength) > minBytes;
 }
+
+// Browser, extension and local pages never load anything the sniffer can see.
+// A missing or unreadable URL is not treated as one of them.
+export function isInternalPageUrl(url) {
+  try {
+    const { protocol } = new URL(url);
+    return protocol !== "http:" && protocol !== "https:";
+  } catch {
+    return false;
+  }
+}

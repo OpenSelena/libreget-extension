@@ -75,9 +75,24 @@ test("sanitizeInstallUrl rejects malicious and foreign URLs and allows official 
     sanitizeInstallUrl("https://github.com/OpenSelena/libreget/releases/tag/v0.12.0"),
     "https://github.com/OpenSelena/libreget/releases/tag/v0.12.0"
   );
-  assert.equal(
-    sanitizeInstallUrl("https://libreget.org/download"),
-    "https://libreget.org/download"
-  );
+  assert.equal(sanitizeInstallUrl("https://libreget.org/download"), DEFAULT_INSTALL_URL);
+});
+
+test("sanitizeInstallUrl only accepts the project repository on github.com", async () => {
+  const { sanitizeInstallUrl, DEFAULT_INSTALL_URL } = await import("../pages/error-content.js");
+
+  for (const rejected of [
+    "https://github.com/other/repo",
+    "https://github.com/OpenSelena/libreget-evil",
+    "https://github.com/OpenSelena/libreget/../../evil/repo",
+  ]) {
+    assert.equal(sanitizeInstallUrl(rejected), DEFAULT_INSTALL_URL, rejected);
+  }
+  for (const allowed of [
+    "https://github.com/OpenSelena/libreget",
+    "https://github.com/OpenSelena/libreget/releases/tag/v1.0.2",
+  ]) {
+    assert.equal(sanitizeInstallUrl(allowed), allowed);
+  }
 });
 

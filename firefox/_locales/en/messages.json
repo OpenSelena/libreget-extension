@@ -215,7 +215,7 @@
     }
   },
   "popup_ck_hint": {
-    "message": "Sends cookies of this site to LibreGet's cookie manager."
+    "message": "Sends this site's cookies to LibreGet."
   },
   "popup_ckerr_no_url": {
     "message": "No active tab"
@@ -285,6 +285,39 @@
     "message": "Found in page"
   },
   "popup_manifest_gone": {
-    "message": "That playlist was found in a page that has since reloaded — open it again"
+    "message": "That playlist was found in a page that has since reloaded. Open it again"
+  },
+  "popup_open_app_short": {
+    "message": "Open app"
+  },
+  "popup_deep_search_short": {
+    "message": "Deep search"
+  },
+  "popup_h264_short": {
+    "message": "Force H.264"
+  },
+  "popup_settings": {
+    "message": "Settings"
+  },
+  "popup_internal_title": {
+    "message": "This page can't be scanned"
+  },
+  "popup_internal_hint": {
+    "message": "Open a website to detect videos and audio."
+  },
+  "popup_err_unauthorized": {
+    "message": "Pairing expired. Open Settings to re-pair."
+  },
+  "popup_open_settings": {
+    "message": "Open Settings"
+  },
+  "popup_err_timeout": {
+    "message": "LibreGet timed out. Check the app queue before retrying."
+  },
+  "popup_err_rejected": {
+    "message": "LibreGet rejected the request."
+  },
+  "popup_sent_via_link": {
+    "message": "Sent via link (no cookies)"
   }
 }

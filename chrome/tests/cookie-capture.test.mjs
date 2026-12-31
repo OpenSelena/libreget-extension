@@ -3,10 +3,19 @@ import assert from "node:assert/strict";
 
 import { captureCookiesForTab, detectPlatformKind, rootDomainOf } from "../src/cookie-capture.js";
 
-test("rootDomainOf keeps the registrable name under two-label public suffixes", () => {
+test("rootDomainOf keeps the registrable name under multi-label suffixes and preserves IPs", () => {
   assert.equal(rootDomainOf("app.rocketseat.com.br"), "rocketseat.com.br");
   assert.equal(rootDomainOf(".rocketseat.com.br"), "rocketseat.com.br");
   assert.equal(rootDomainOf("www.bbc.co.uk"), "bbc.co.uk");
+  assert.equal(rootDomainOf("foo.co.il"), "foo.co.il");
+  assert.equal(rootDomainOf("a.co.th"), "a.co.th");
+  assert.equal(rootDomainOf("a.b.github.io"), "b.github.io");
+  assert.equal(rootDomainOf("foo.s3.amazonaws.com"), "foo.s3.amazonaws.com");
+  assert.equal(rootDomainOf("a.s3.us-east-1.amazonaws.com"), "a.s3.us-east-1.amazonaws.com");
+  assert.equal(rootDomainOf("a.s3-us-west-2.amazonaws.com"), "a.s3-us-west-2.amazonaws.com");
+  assert.equal(rootDomainOf("abc.execute-api.us-east-1.amazonaws.com"), "abc.execute-api.us-east-1.amazonaws.com");
+  assert.equal(rootDomainOf("127.0.0.1"), "127.0.0.1");
+  assert.equal(rootDomainOf("[::1]"), "::1");
   assert.equal(rootDomainOf("music.youtube.com"), "youtube.com");
   assert.equal(rootDomainOf("hotmart.com"), "hotmart.com");
   assert.equal(rootDomainOf("localhost"), "localhost");

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  ERROR_BADGE_BACKGROUND_COLOR,
+  ERROR_BADGE_TEXT,
   SUCCESS_BADGE_BACKGROUND_COLOR,
   SUCCESS_BADGE_DURATION_MS,
   SUCCESS_BADGE_TEXT,
@@ -117,4 +119,25 @@ test("clears any existing timer when the badge is explicitly cleared", async () 
   assert.deepEqual(clock.cleared, [timeoutId]);
   assert.deepEqual(calls.at(-1), { tabId: 2, text: "" });
   assert.equal(clock.getTimerIds().length, 0);
+});
+
+test("shows an error badge and clears it after the default delay", async () => {
+  const calls = [];
+  const clock = createFakeClock();
+  const controller = createActionFeedbackController({
+    setBadgeText: async (details) => { calls.push(["text", details]); },
+    setBadgeBackgroundColor: async (details) => { calls.push(["background", details]); },
+    setTimeoutFn: clock.setTimeoutFn,
+    clearTimeoutFn: clock.clearTimeoutFn,
+  });
+
+  await controller.showErrorBadge(7);
+  assert.deepEqual(calls, [
+    ["background", { tabId: 7, color: ERROR_BADGE_BACKGROUND_COLOR }],
+    ["text", { tabId: 7, text: ERROR_BADGE_TEXT }],
+  ]);
+
+  const [timeoutId] = clock.getTimerIds();
+  clock.runTimer(timeoutId);
+  assert.deepEqual(calls.at(-1), ["text", { tabId: 7, text: "" }]);
 });

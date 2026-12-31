@@ -38,7 +38,7 @@
 3. Turn on **Developer mode** (top-right corner).
 4. Click **Load unpacked** and select the extracted folder.
 
-*(You can also install directly from the LibreGet desktop app under **Settings → Plugins → Browser extension**).*
+*(You can also install directly from the LibreGet desktop app under **Settings → Network → Browser extension**).*
 
 ## How to use
 
@@ -68,7 +68,7 @@ The extension connects only to `127.0.0.1` on your own machine. It has zero anal
 git clone https://github.com/OpenSelena/libreget-extension.git
 cd libreget-extension
 
-# Run tests (417 unit tests)
+# Run unit tests
 npm test
 
 # Sync changes between Chrome and Firefox targets

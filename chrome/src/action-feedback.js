@@ -1,6 +1,8 @@
 export const SUCCESS_BADGE_TEXT = "✓";
+export const ERROR_BADGE_TEXT = "!";
 export const SUCCESS_BADGE_DURATION_MS = 1500;
-export const SUCCESS_BADGE_BACKGROUND_COLOR = "#57b96a";
+export const SUCCESS_BADGE_BACKGROUND_COLOR = "#FF9F0A";
+export const ERROR_BADGE_BACKGROUND_COLOR = "#c0291d";
 
 export function createActionFeedbackController({
   setBadgeText,
@@ -10,6 +12,8 @@ export function createActionFeedbackController({
   durationMs = SUCCESS_BADGE_DURATION_MS,
   successText = SUCCESS_BADGE_TEXT,
   successColor = SUCCESS_BADGE_BACKGROUND_COLOR,
+  errorText = ERROR_BADGE_TEXT,
+  errorColor = ERROR_BADGE_BACKGROUND_COLOR,
 }) {
   const badgeTimeouts = new Map();
 
@@ -35,7 +39,7 @@ export function createActionFeedbackController({
     });
   }
 
-  async function showSuccessBadge(tabId) {
+  async function showBadge(tabId, text, color) {
     if (tabId === undefined || tabId === null) {
       return;
     }
@@ -45,11 +49,11 @@ export function createActionFeedbackController({
     await Promise.all([
       setBadgeBackgroundColor({
         tabId,
-        color: successColor,
+        color,
       }),
       setBadgeText({
         tabId,
-        text: successText,
+        text,
       }),
     ]);
 
@@ -64,8 +68,17 @@ export function createActionFeedbackController({
     badgeTimeouts.set(tabId, timeoutId);
   }
 
+  async function showSuccessBadge(tabId) {
+    return showBadge(tabId, successText, successColor);
+  }
+
+  async function showErrorBadge(tabId) {
+    return showBadge(tabId, errorText, errorColor);
+  }
+
   return {
     clearBadge,
     showSuccessBadge,
+    showErrorBadge,
   };
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   DIRECT_MEDIA_MIN_BYTES,
+  isInternalPageUrl,
   isListableMedia,
   isManifestEntry,
 } from "../src/media-list.js";
@@ -37,4 +38,20 @@ test("isListableMedia tolerates a missing or junk size", () => {
 
 test("the threshold is overridable for callers with their own policy", () => {
   assert.equal(isListableMedia({ mediaType: "video", contentLength: 2048 }, 1024), true);
+});
+
+test("only non-http pages count as internal", () => {
+  for (const url of [
+    "moz-extension://abc/pages/options.html",
+    "chrome-extension://abc/popup/popup.html",
+    "chrome://extensions",
+    "edge://settings",
+    "about:blank",
+    "file:///home/user/video.mp4",
+  ]) {
+    assert.equal(isInternalPageUrl(url), true, url);
+  }
+  for (const url of ["https://example.com/watch", "http://127.0.0.1:8000/", "", undefined, "not a url"]) {
+    assert.equal(isInternalPageUrl(url), false, String(url));
+  }
 });

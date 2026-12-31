@@ -79,6 +79,23 @@ test("disabling the sniffer never requests permission", async () => {
   assert.equal(mod.isSnifferEnabled(), false);
 });
 
+test("enabling with requestPermission=false checks contains() and never calls request()", async () => {
+  globalThis.chrome = makeChromeStub({ grant: true });
+  const mod = await loadModuleFresh();
+
+  const okResult = await mod.setSnifferEnabled(true, { requestPermission: false });
+  assert.deepEqual(okResult, { ok: true });
+  assert.equal(globalThis.chrome.__calls.contains, 1);
+  assert.equal(globalThis.chrome.__calls.request, 0);
+
+  globalThis.chrome = makeChromeStub({ grant: false });
+  const deniedMod = await loadModuleFresh();
+  const deniedResult = await deniedMod.setSnifferEnabled(true, { requestPermission: false });
+  assert.deepEqual(deniedResult, { ok: false, reason: "permission_denied" });
+  assert.equal(globalThis.chrome.__calls.contains, 1);
+  assert.equal(globalThis.chrome.__calls.request, 0);
+});
+
 test("hasWildcardHostPermission returns true when chrome.permissions is unavailable", async () => {
   globalThis.chrome = { storage: { local: { get: async () => ({}), set: async () => {} } } };
   const mod = await loadModuleFresh();

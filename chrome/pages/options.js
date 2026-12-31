@@ -21,14 +21,12 @@ import {
   saveCaptureRules,
 } from "../src/capture-store.js";
 
-// ---------------------------------------------------------------------------
 // Pure helpers for the capture-rules tables.
 //
 // They live at the top of this module, outside the DOM wiring below, so
 // tests/capture-rules-ui.test.mjs can import them under `node --test` where
 // there is no document. The rule logic itself belongs to src/capture-rules.js
 // and is only ever called from here, never re-implemented.
-// ---------------------------------------------------------------------------
 
 const SIZE_UNITS = Object.freeze([
   Object.freeze({ label: "GB", bytes: 1024 * 1024 * 1024 }),
@@ -45,7 +43,7 @@ const SIZE_PHRASES = Object.freeze({
   "!=": size => `any size except ${size}`,
 });
 
-export const SIZE_RULE_HELP = "Not a size rule — try \">=50 KB\", \"<1 GB\" or \"500-1000 MB\".";
+export const SIZE_RULE_HELP = "Not a size rule. Try \">=50 KB\", \"<1 GB\" or \"500-1000 MB\".";
 
 /**
  * Render a byte count in the largest unit it actually reaches, with at most
@@ -198,7 +196,7 @@ export function describeRegexTest(url, rules) {
   if (!result) {
     return {
       state: "no-match",
-      text: "No rule matched — the extension and content-type tables decide this URL.",
+      text: "No rule matched: the extension and content-type tables decide this URL.",
       url: "",
     };
   }
@@ -206,21 +204,68 @@ export function describeRegexTest(url, rules) {
   const position = compiled.indexOf(result.rule) + 1;
   const label = position > 0 ? `Rule ${position}` : "A rule";
   if (result.action === "block") {
-    return { state: "blocked", text: `${label} blocks this URL — it is never captured.`, url: "" };
+    return { state: "blocked", text: `${label} blocks this URL: it is never captured.`, url: "" };
   }
 
   const ext = typeof result.ext === "string" ? result.ext.replace(/^\.+/, "") : "";
   const savedAs = ext === "" ? "" : ` (saved as .${ext})`;
   if (result.url === text) {
-    return { state: "accepted", text: `${label} matches — captured as is${savedAs}.`, url: result.url };
+    return { state: "accepted", text: `${label} matches: captured as is${savedAs}.`, url: result.url };
   }
-  return { state: "accepted", text: `${label} matches — captured as ${result.url}${savedAs}`, url: result.url };
+  return { state: "accepted", text: `${label} matches: captured as ${result.url}${savedAs}`, url: result.url };
 }
 
-// ---------------------------------------------------------------------------
+/**
+ * What to tell the user when "Pair now" gets no token. With a token already
+ * saved this is expected: the single-use window is usually claimed already.
+ * @param {boolean} hasToken
+ * @returns {{message: string, kind: "error"|undefined, retry: boolean}}
+ */
+export function describePairFailure(hasToken) {
+  if (hasToken) {
+    return {
+      message: "Already paired. Click \"Pair extension\" in LibreGet, then \"Re-pair\".",
+      kind: undefined,
+      retry: false,
+    };
+  }
+  return {
+    message: "No open pairing window found. Click \"Pair extension\" in LibreGet, then try again.",
+    kind: "error",
+    retry: true,
+  };
+}
+
+/**
+ * How the settings card is laid out, depending on whether a token is saved.
+ * @param {boolean} hasToken
+ * @returns {{state: "paired"|"unpaired", pairLabel: string, pairClass: string}}
+ */
+export function describePairingState(hasToken) {
+  return hasToken
+    ? { state: "paired", pairLabel: "Re-pair", pairClass: "button" }
+    : { state: "unpaired", pairLabel: "Pair now", pairClass: "button primary" };
+}
+
+export const DISCOVERY_HIDE_MS = 2000;
+
+/**
+ * What the status line says after "Test". A test of the saved endpoint already
+ * reports on the connection line, so repeating it here would say it twice.
+ * @param {boolean} isSavedEndpoint
+ * @param {{ok: boolean, version?: string|null}} result
+ * @param {string} endpoint
+ * @returns {{message: string, kind: "ok"|"error"|undefined}}
+ */
+export function resolveTestResultStatus(isSavedEndpoint, result, endpoint) {
+  if (isSavedEndpoint) return { message: "", kind: undefined };
+  if (!result.ok) return { message: `Unreachable: ${endpoint}`, kind: "error" };
+  const versionSuffix = result.version ? ` v${result.version}` : "";
+  return { message: `Connected to LibreGet${versionSuffix}`, kind: "ok" };
+}
+
 // Page wiring. Everything below touches the DOM, so it only runs in the
 // browser; under `node --test` this module is imported for the helpers above.
-// ---------------------------------------------------------------------------
 
 if (typeof document !== "undefined") {
   const endpointInput = document.getElementById("endpoint");
@@ -230,11 +275,13 @@ if (typeof document !== "undefined") {
   const testBtn = document.getElementById("test");
   const pairNowBtn = document.getElementById("pair-now");
   const statusEl = document.getElementById("status");
-  const welcomeHeader = document.getElementById("welcome-header");
-  const settingsHeader = document.getElementById("settings-header");
+  const pageTitle = document.getElementById("page-title");
   const discoveryEl = document.getElementById("discovery-status");
   const discoveryMessage = document.getElementById("discovery-message");
   const endpointHint = document.getElementById("endpoint-hint");
+  const settingsCard = document.getElementById("settings-card");
+  const pairRow = document.getElementById("pair-row");
+  const cookieRow = document.getElementById("cookie-row");
   const advancedDetails = document.getElementById("advanced");
   const autoCaptureCookiesInput = document.getElementById("auto-capture-cookies");
   const themeToggle = document.getElementById("theme-toggle");
@@ -268,37 +315,68 @@ if (typeof document !== "undefined") {
     if (kind === "error") statusEl.classList.add("error");
   }
 
+  let discoveryHideTimer = null;
+
   function setDiscovery(state, message) {
-    discoveryEl.classList.remove("found", "missing");
-    if (state === "found") discoveryEl.classList.add("found");
-    if (state === "missing") discoveryEl.classList.add("missing");
+    if (discoveryHideTimer !== null) {
+      clearTimeout(discoveryHideTimer);
+      discoveryHideTimer = null;
+    }
+    discoveryEl.hidden = false;
+    discoveryEl.classList.remove("found", "waiting", "missing");
+    if (state) discoveryEl.classList.add(state);
     discoveryMessage.textContent = message;
+    if (state === "found") {
+      discoveryHideTimer = setTimeout(() => {
+        discoveryEl.hidden = true;
+        discoveryHideTimer = null;
+      }, DISCOVERY_HIDE_MS);
+    }
   }
 
-  // --- Auto-pairing -----------------------------------------------------------
-  // The desktop app opens a single-use ~120s pairing window when the user
+  // Auto-pairing. The desktop app opens a single-use ~120s pairing window when the user
   // clicks "Pair extension" in Settings. While this page is visible we poll
   // `POST /v1/pair` every 5 seconds so pairing completes within seconds of that
-  // click (the background service worker only retries once per minute).
+  // click. The background worker never pairs, so this page has to stay open.
   const AUTOPAIR_POLL_MS = 5000;
   let pairPollTimer = null;
+
+  // The pair row leads the card until a token is saved, then steps back below
+  // the cookie switch. Moving the node keeps tab order equal to visual order.
+  function showPairingState(hasToken) {
+    const view = describePairingState(hasToken);
+    document.body.dataset.pairing = view.state;
+    pageTitle.textContent = hasToken ? "Connected" : "Pair browser";
+    pairNowBtn.textContent = view.pairLabel;
+    pairNowBtn.className = view.pairClass;
+    settingsCard.insertBefore(pairRow, hasToken ? advancedDetails : cookieRow);
+  }
+
+  async function refreshConnection(endpoint) {
+    const result = await checkBridgeHealth(endpoint);
+    if (result.ok) {
+      const versionSuffix = result.version ? ` v${result.version}` : "";
+      setDiscovery("found", `LibreGet${versionSuffix} at ${endpoint}`);
+    } else {
+      setDiscovery("missing", `Unreachable: ${endpoint}`);
+    }
+    return result;
+  }
 
   async function onPairedSuccess() {
     const { endpoint, token } = await loadBridgeConfig();
     endpointInput.value = endpoint || "";
     tokenInput.value = token || "";
-    setDiscovery("found", `Paired with LibreGet at ${endpoint}.`);
-    setStatus("Paired automatically — you're all set.", "ok");
+    setDiscovery("found", `Paired at ${endpoint}`);
+    setStatus("");
+    showPairingState(true);
+    advancedDetails.open = false;
     stopPairPolling();
   }
 
   async function tryAutoPair({ force = false } = {}) {
     const result = await autoPair({ force }).catch(() => ({ ok: false }));
     if (!result?.ok) return false;
-    if (result.reason === "already-paired") {
-      stopPairPolling();
-      return true;
-    }
     await onPairedSuccess();
     return true;
   }
@@ -326,6 +404,9 @@ if (typeof document !== "undefined") {
       if (!token) {
         void tryAutoPair();
         startPairPolling();
+      } else if (document.body.dataset.pairing !== "paired") {
+        // Paired from another Settings tab while this one was hidden.
+        void onPairedSuccess();
       }
     });
   });
@@ -342,13 +423,7 @@ if (typeof document !== "undefined") {
       if (!document.hidden) startPairPolling();
     }
 
-    // Show the welcome heading on first run, the regular settings heading
-    // once the user is already paired (they're here to inspect / change).
-    if (alreadyPaired) {
-      settingsHeader.hidden = false;
-    } else {
-      welcomeHeader.hidden = false;
-    }
+    showPairingState(alreadyPaired);
 
     endpointInput.value = endpoint || "";
     tokenInput.value = token || "";
@@ -357,41 +432,37 @@ if (typeof document !== "undefined") {
     }
 
     // Skip auto-discovery if the user is already paired AND we have a stored
-    // endpoint that responds — they're probably here to change the token, no
+    // endpoint that responds: they're probably here to change the token, no
     // need to overwrite the URL they trust.
     if (alreadyPaired) {
-      const result = await checkBridgeHealth(endpoint);
-      if (result.ok) {
-        const versionSuffix = result.version ? ` (v${result.version})` : "";
-        setDiscovery("found", `Connected to LibreGet${versionSuffix} at ${endpoint}.`);
-        return;
-      }
-      setDiscovery(
-        "missing",
-        `Couldn't reach the saved endpoint ${endpoint}. Probing default ports…`
-      );
+      const result = await refreshConnection(endpoint);
+      if (result.ok) return;
     }
 
     const found = await discoverBridgeEndpoint();
+    // Auto-pairing may have finished while the ports were being probed.
+    if (!alreadyPaired && document.body.dataset.pairing === "paired") return;
     if (found) {
       endpointInput.value = found.endpoint;
-      const versionSuffix = found.version ? ` (v${found.version})` : "";
-      setDiscovery(
-        "found",
-        `Found LibreGet${versionSuffix} on ${found.endpoint}. Paste the token from LibreGet → Settings → Network → Browser extension to finish.`
-      );
-      endpointHint.textContent =
-        "Auto-detected — change only if your LibreGet runs on a different port.";
+      const versionSuffix = found.version ? ` v${found.version}` : "";
+      if (alreadyPaired) {
+        advancedDetails.open = true;
+        setDiscovery("waiting", `Found LibreGet${versionSuffix} at ${found.endpoint}`);
+        endpointHint.textContent = "Detected on another port. Save to switch.";
+      } else {
+        setDiscovery("waiting", `LibreGet${versionSuffix} ready`);
+        endpointHint.textContent = "";
+      }
       return;
     }
 
-    // Discovery failed: open the Advanced disclosure so the user can supply
-    // the endpoint manually.
-    if (advancedDetails) advancedDetails.open = true;
-    setDiscovery(
-      "missing",
-      "LibreGet doesn't seem to be running. Launch the desktop app, then refresh this page — or set the endpoint manually below."
-    );
+    if (alreadyPaired) {
+      setDiscovery("missing", `Unreachable: ${endpoint}`);
+      return;
+    }
+
+    advancedDetails.open = true;
+    setDiscovery("missing", "LibreGet not running");
   }
 
   revealBtn.addEventListener("click", () => {
@@ -405,9 +476,7 @@ if (typeof document !== "undefined") {
     autoCaptureCookiesInput.addEventListener("change", async () => {
       await saveAutoCaptureCookies(autoCaptureCookiesInput.checked);
       setStatus(
-        autoCaptureCookiesInput.checked
-          ? "Automatic cookie sync enabled."
-          : "Automatic cookie sync disabled.",
+        autoCaptureCookiesInput.checked ? "Cookie sync on" : "Cookie sync off",
         "ok"
       );
     });
@@ -418,48 +487,47 @@ if (typeof document !== "undefined") {
     const endpoint = resolvedEndpoint();
     const token = tokenInput.value.trim();
     if (!token) {
-      setStatus("Paste the pairing token first.", "error");
+      setStatus("Paste token first.", "error");
       return;
     }
     if (!(await saveBridgeConfig({ endpoint, token }))) {
-      setStatus("The endpoint must be a local address, like http://127.0.0.1:47720.", "error");
+      setStatus("Endpoint must be local (127.0.0.1 or localhost).", "error");
       return;
     }
-    setStatus("Saved. The extension will use this token from now on.", "ok");
+    stopPairPolling();
+    showPairingState(true);
+    setStatus("Saved", "ok");
+    await refreshConnection(endpoint);
   });
 
   if (pairNowBtn) {
     pairNowBtn.addEventListener("click", async () => {
-      setStatus("Trying to pair automatically…");
+      setStatus("Pairing…");
       const paired = await tryAutoPair({ force: true });
       if (paired) return;
-      setStatus(
-        "No open pairing window found. In LibreGet, go to Settings → Network → Browser extension and click \"Pair extension\", then try again (or just wait — this page keeps retrying).",
-        "error"
-      );
-      if (!document.hidden) startPairPolling();
+      const { token } = await loadBridgeConfig();
+      const failure = describePairFailure(Boolean(token));
+      setStatus(failure.message, failure.kind);
+      if (failure.retry && !document.hidden) startPairPolling();
     });
   }
 
   testBtn.addEventListener("click", async () => {
     const endpoint = resolvedEndpoint();
-    setStatus("Testing connection…");
-    const result = await checkBridgeHealth(endpoint);
-    if (result.ok) {
-      const versionSuffix = result.version ? ` (v${result.version})` : "";
-      setStatus(`Connected to LibreGet${versionSuffix} at ${endpoint}.`, "ok");
-    } else {
-      setStatus(
-        `Could not reach LibreGet at ${endpoint}. Make sure the app is running.`,
-        "error"
-      );
-    }
+    setStatus("Testing…");
+    // Only a test of the saved endpoint may rewrite the connection line.
+    const saved = await loadBridgeConfig();
+    const isSaved = endpoint === trimEndpoint(saved.endpoint);
+    const result = isSaved
+      ? await refreshConnection(endpoint)
+      : await checkBridgeHealth(endpoint);
+    const status = resolveTestResultStatus(isSaved, result, endpoint);
+    setStatus(status.message, status.kind);
   });
 
   init();
 
-  // --- Capture rules --------------------------------------------------------
-  // Three editable tables (extensions, content types, regex) over the same
+  // Capture rules. Three editable tables (extensions, content types, regex) over the same
   // rule objects the sniffer reads. Edits save themselves after a short pause
   // instead of behind a Save button: every field here is independent, and a
   // half-finished table left unsaved is worse than one saved a beat late. A
@@ -728,7 +796,7 @@ if (typeof document !== "undefined") {
   async function saveRulesNow() {
     const bad = firstBadRow();
     if (bad) {
-      setRulesStatus(`Fix the highlighted ${bad} — nothing was saved.`, "error");
+      setRulesStatus(`Fix the highlighted ${bad}. Nothing was saved.`, "error");
       return;
     }
     try {
@@ -761,7 +829,7 @@ if (typeof document !== "undefined") {
       resetArmedTimer = null;
     }
     if (!resetRulesBtn) return;
-    resetRulesBtn.textContent = "Restore defaults";
+    resetRulesBtn.textContent = "Reset";
     resetRulesBtn.classList.remove("danger");
   }
 

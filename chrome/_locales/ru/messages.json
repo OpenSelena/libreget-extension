@@ -285,6 +285,39 @@
     "message": "Найдено на странице"
   },
   "popup_manifest_gone": {
-    "message": "Плейлист был найден на странице, которая перезагрузилась — откройте её снова"
+    "message": "Плейлист был найден на странице, которая перезагрузилась. Откройте её снова"
+  },
+  "popup_open_app_short": {
+    "message": "Открывать приложение"
+  },
+  "popup_deep_search_short": {
+    "message": "Глубокий поиск"
+  },
+  "popup_h264_short": {
+    "message": "Принудительно H.264"
+  },
+  "popup_settings": {
+    "message": "Настройки"
+  },
+  "popup_internal_title": {
+    "message": "Эту страницу нельзя проверить"
+  },
+  "popup_internal_hint": {
+    "message": "Откройте сайт, чтобы обнаружить видео и аудио."
+  },
+  "popup_err_unauthorized": {
+    "message": "Связывание устарело. Откройте настройки и свяжите заново."
+  },
+  "popup_open_settings": {
+    "message": "Открыть настройки"
+  },
+  "popup_err_timeout": {
+    "message": "LibreGet не ответил вовремя. Проверьте очередь в приложении перед повтором."
+  },
+  "popup_err_rejected": {
+    "message": "LibreGet отклонил запрос."
+  },
+  "popup_sent_via_link": {
+    "message": "Отправлено по ссылке (без cookies)"
   }
 }

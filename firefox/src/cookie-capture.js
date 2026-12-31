@@ -32,24 +32,44 @@ const TRACKED_PLATFORMS = {
 };
 
 // Two-label public suffixes: the registrable name is the last three labels
-// (`app.rocketseat.com.br` -> `rocketseat.com.br`). Mirrors the desktop side
-// (`cookies/platform.rs`), so both file the capture under the same bucket.
+// (`app.rocketseat.com.br` -> `rocketseat.com.br`). Extends desktop
+// `cookies/platform.rs` with extra ccTLD and multi-tenant hosting suffixes so
+// cookie capture never widens across shared domains.
 const TWO_LABEL_PUBLIC_SUFFIXES = new Set([
   "com.br", "net.br", "org.br", "edu.br", "gov.br", "art.br", "eng.br",
   "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk",
   "com.au", "net.au", "org.au", "edu.au",
   "co.jp", "ne.jp", "or.jp", "ac.jp",
   "com.mx", "org.mx", "com.ar", "com.co", "com.pe", "com.cl", "com.ve", "com.uy",
-  "co.za", "co.nz", "co.in", "co.kr", "co.id", "com.sg", "com.hk", "com.tw", "com.my",
+  "co.za", "co.nz", "co.in", "co.kr", "co.id", "co.il", "co.th", "org.il",
+  "com.sg", "com.hk", "com.tw", "com.my",
   "com.tr", "com.pt", "com.es", "com.pl", "com.ua", "com.ru", "com.cn", "com.ph",
+  // Common multi-tenant hosting suffixes: never widen cookie queries across all tenants.
+  "github.io", "gitlab.io", "pages.dev", "vercel.app", "netlify.app",
+  "cloudfront.net", "herokuapp.com", "blogspot.com", "wordpress.com",
+  "amazonaws.com",
 ]);
 
+const GENERIC_CC_SECOND_LEVEL = /^(?:co|com|org|net|ac|gov|edu|ne|or|me)\.[a-z]{2}$/;
+const AMAZONAWS_HOST = /\.amazonaws\.com$/;
+
+function isIpLiteral(host) {
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return true;
+  return host.includes(":");
+}
+
 export function rootDomainOf(host) {
-  const h = (host || "").replace(/^\./, "").toLowerCase();
+  const h = (host || "").replace(/^\./, "").replace(/^\[|\]$/g, "").toLowerCase();
+  if (!h || isIpLiteral(h)) return h;
+  if (AMAZONAWS_HOST.test(h)) return h;
   const parts = h.split(".");
   if (parts.length < 2) return h;
+  const lastThree = parts.slice(-3).join(".");
+  if (parts.length >= 4 && (TWO_LABEL_PUBLIC_SUFFIXES.has(lastThree) || lastThree === "s3.amazonaws.com")) {
+    return parts.slice(-4).join(".");
+  }
   const lastTwo = parts.slice(-2).join(".");
-  if (parts.length >= 3 && TWO_LABEL_PUBLIC_SUFFIXES.has(lastTwo)) {
+  if (parts.length >= 3 && (TWO_LABEL_PUBLIC_SUFFIXES.has(lastTwo) || GENERIC_CC_SECOND_LEVEL.test(lastTwo))) {
     return parts.slice(-3).join(".");
   }
   return lastTwo;

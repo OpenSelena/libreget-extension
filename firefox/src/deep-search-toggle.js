@@ -31,7 +31,7 @@ const MATCHES = ["*://*/*"];
 //
 // That second part is what makes this the loopback address and not a reserved
 // `.invalid` name. `registerContentScripts` refuses a pattern the extension has
-// no host permission for, and the wildcard is optional — only granted once the
+// no host permission for, and the wildcard is optional: only granted once the
 // user turns something on. Probing an origin we do not hold yet would fail on a
 // fresh install for lack of permission, be read as "MAIN world unsupported",
 // and hide the toggle that asks for the permission in the first place. The
@@ -70,6 +70,14 @@ export const DEEP_SEARCH_EXTRA_BLOCKED_HOSTS = Object.freeze([
 let enabled = false;
 let blocklist = mergeBlocklists(DEFAULT_BLOCKED_HOSTS, DEEP_SEARCH_EXTRA_BLOCKED_HOSTS);
 let mainWorldSupported = null;
+let mainWorldProbePromise = null;
+let deepSearchQueue = Promise.resolve();
+
+function enqueueDeepSearchOp(fn) {
+  const run = deepSearchQueue.then(fn);
+  deepSearchQueue = run.catch(() => {});
+  return run;
+}
 
 export function getBlockedDeepSearchHosts() {
   return blocklist.slice();
@@ -119,6 +127,7 @@ export async function refreshDeepSearchBlocklist() {
 // cached for the life of the service worker.
 export async function isDeepSearchSupported() {
   if (mainWorldSupported !== null) return mainWorldSupported;
+  if (mainWorldProbePromise) return mainWorldProbePromise;
   if (
     typeof chrome === "undefined" ||
     !chrome.scripting ||
@@ -128,40 +137,48 @@ export async function isDeepSearchSupported() {
     mainWorldSupported = false;
     return false;
   }
-  try {
-    await chrome.scripting.unregisterContentScripts({ ids: [PROBE_SCRIPT_ID] });
-  } catch {
-    // No leftover probe from a previous run; that is the normal case.
-  }
-  try {
-    await chrome.scripting.registerContentScripts([
-      {
-        id: PROBE_SCRIPT_ID,
-        js: [MAIN_SCRIPT_FILE],
-        matches: DEEP_SEARCH_PROBE_MATCHES.slice(),
-        runAt: "document_start",
-        world: "MAIN",
-        persistAcrossSessions: false,
-      },
-    ]);
-    mainWorldSupported = true;
-  } catch {
-    mainWorldSupported = false;
-  }
-  try {
-    await chrome.scripting.unregisterContentScripts({ ids: [PROBE_SCRIPT_ID] });
-  } catch {
-    // ignore
-  }
-  return mainWorldSupported;
+  mainWorldProbePromise = (async () => {
+    try {
+      await chrome.scripting.unregisterContentScripts({ ids: [PROBE_SCRIPT_ID] });
+    } catch {
+      // No leftover probe from a previous run; that is the normal case.
+    }
+    try {
+      await chrome.scripting.registerContentScripts([
+        {
+          id: PROBE_SCRIPT_ID,
+          js: [MAIN_SCRIPT_FILE],
+          matches: DEEP_SEARCH_PROBE_MATCHES.slice(),
+          runAt: "document_start",
+          world: "MAIN",
+          persistAcrossSessions: false,
+        },
+      ]);
+      mainWorldSupported = true;
+    } catch {
+      mainWorldSupported = false;
+    }
+    try {
+      await chrome.scripting.unregisterContentScripts({ ids: [PROBE_SCRIPT_ID] });
+    } catch {
+      // ignore
+    }
+    mainWorldProbePromise = null;
+    return mainWorldSupported;
+  })();
+  return mainWorldProbePromise;
 }
 
-export async function registerDeepSearchScripts() {
+export function registerDeepSearchScripts() {
+  return enqueueDeepSearchOp(registerDeepSearchScriptsUnsafe);
+}
+
+async function registerDeepSearchScriptsUnsafe() {
   if (typeof chrome === "undefined" || !chrome.scripting?.registerContentScripts) return false;
   if (!(await isDeepSearchSupported())) return false;
   const granted = await hasWildcardHostPermission();
   if (!granted) return false;
-  await unregisterDeepSearchScripts();
+  await unregisterDeepSearchScriptsUnsafe();
   const excludeMatches = getDeepSearchExcludeMatches();
   try {
     await chrome.scripting.registerContentScripts([
@@ -193,7 +210,11 @@ export async function registerDeepSearchScripts() {
   }
 }
 
-export async function unregisterDeepSearchScripts() {
+export function unregisterDeepSearchScripts() {
+  return enqueueDeepSearchOp(unregisterDeepSearchScriptsUnsafe);
+}
+
+async function unregisterDeepSearchScriptsUnsafe() {
   if (typeof chrome === "undefined" || !chrome.scripting?.unregisterContentScripts) return false;
   try {
     await chrome.scripting.unregisterContentScripts({ ids: [BRIDGE_SCRIPT_ID, MAIN_SCRIPT_ID] });
@@ -224,8 +245,8 @@ export async function loadDeepSearchState() {
   if (enabled) {
     const ok = await registerDeepSearchScripts();
     if (!ok) {
+      // Keep the stored flag intact in case the probe or registration failed transiently.
       enabled = false;
-      await store(false);
     }
   } else {
     await unregisterDeepSearchScripts();
@@ -240,32 +261,36 @@ export function isDeepSearchEnabled() {
 // Must be reachable from a user gesture: `chrome.permissions.request` only
 // resolves to true when it can show its prompt, which rules out calling this
 // from an alarm or from service-worker startup.
-export async function setDeepSearchEnabled(value) {
-  if (value) {
-    if (!(await isDeepSearchSupported())) {
-      enabled = false;
-      await store(false);
-      return { ok: false, reason: "unsupported" };
+export function setDeepSearchEnabled(value, { requestPermission = true } = {}) {
+  return enqueueDeepSearchOp(async () => {
+    if (value) {
+      if (!(await isDeepSearchSupported())) {
+        enabled = false;
+        await store(false);
+        return { ok: false, reason: "unsupported" };
+      }
+      const granted = requestPermission
+        ? await requestWildcardHostPermission()
+        : await hasWildcardHostPermission();
+      if (!granted) {
+        enabled = false;
+        await store(false);
+        return { ok: false, reason: "permission_denied" };
+      }
+      await loadUserBlocklist();
+      const registered = await registerDeepSearchScriptsUnsafe();
+      if (!registered) {
+        enabled = false;
+        await store(false);
+        return { ok: false, reason: "register_failed" };
+      }
+      enabled = true;
+      await store(true);
+      return { ok: true };
     }
-    const granted = await requestWildcardHostPermission();
-    if (!granted) {
-      enabled = false;
-      await store(false);
-      return { ok: false, reason: "permission_denied" };
-    }
-    await loadUserBlocklist();
-    const registered = await registerDeepSearchScripts();
-    if (!registered) {
-      enabled = false;
-      await store(false);
-      return { ok: false, reason: "register_failed" };
-    }
-    enabled = true;
-    await store(true);
+    enabled = false;
+    await store(false);
+    await unregisterDeepSearchScriptsUnsafe();
     return { ok: true };
-  }
-  enabled = false;
-  await store(false);
-  await unregisterDeepSearchScripts();
-  return { ok: true };
+  });
 }

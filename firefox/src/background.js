@@ -12,7 +12,7 @@ import {
   setDeepSearchEnabled,
   shouldSkipDeepSearch,
 } from "./deep-search-toggle.js";
-import { loadH264State, isH264Enabled, isBlock60, setH264 } from "./h264-toggle.js";
+import { loadH264State, isH264Enabled, isH264Supported, isBlock60, setH264 } from "./h264-toggle.js";
 import { registerContextMenu, getContextMenuId } from "./context-menu.js";
 import {
   OPEN_APP_STORAGE_KEY,
@@ -25,74 +25,55 @@ import { isSyntheticManifestUrl } from "./synthetic-manifest.js";
 import {
   sendViaBridge,
   sendCookiesViaBridge,
-  autoPair,
   loadBridgeConfig,
   loadAutoCaptureCookies,
   AUTOPAIR_ALARM_NAME,
-  STORAGE_KEY_TOKEN,
 } from "./bridge-client.js";
 
-const AUTOPAIR_ALARM = AUTOPAIR_ALARM_NAME;
+const SCHEME_FALLBACK_REASONS = new Set([
+  "missing-endpoint",
+  "missing-token",
+  "no-fetch",
+  "fetch-failed",
+]);
 
-async function isPaired() {
-  try {
-    const cfg = await loadBridgeConfig();
-    return Boolean(cfg.token);
-  } catch {
-    return false;
-  }
+// Clear any legacy autopair alarm left behind by older builds; pairing now
+// happens only when the user opens the options page or clicks Pair now.
+if (chrome.alarms?.clear) {
+  chrome.alarms.clear(AUTOPAIR_ALARM_NAME).catch(() => {});
 }
 
-// Keep a low-frequency poll alive while unpaired so that, the moment the user
-// clicks "Pair extension" in the desktop app (which opens a ~120s single-use
-// window), the extension grabs the token on its own — no copy-paste, no
-// returning to the extension. The alarm clears itself once paired.
-async function runAutoPairTick() {
-  if (await isPaired()) {
+const PENDING_WILDCARD_KEY = "pending_wildcard_enable";
+const permissionsEventsApi =
+  globalThis.browser?.permissions || globalThis.chrome?.permissions || null;
+
+// If Firefox closes the popup while the first-time wildcard prompt is open,
+// apply the feature the user clicked as soon as the host permission arrives.
+if (permissionsEventsApi?.onAdded?.addListener) {
+  permissionsEventsApi.onAdded.addListener(async (added) => {
+    if (!added?.origins?.includes?.("*://*/*")) return;
+    const session = globalThis.browser?.storage?.session || globalThis.chrome?.storage?.session;
+    if (!session?.get) return;
     try {
-      await chrome.alarms.clear(AUTOPAIR_ALARM);
+      const data = await session.get(PENDING_WILDCARD_KEY);
+      const pending = data?.[PENDING_WILDCARD_KEY];
+      if (!pending) return;
+      await session.remove?.(PENDING_WILDCARD_KEY);
+      if (pending === "sniffer") {
+        await setSnifferEnabled(true, { requestPermission: false });
+      } else if (pending === "deep_search") {
+        await setDeepSearchEnabled(true, { requestPermission: false });
+      }
     } catch {}
-    return true;
-  }
-  const result = await autoPair().catch(() => ({ ok: false }));
-  if (result?.ok) {
-    try {
-      await chrome.alarms.clear(AUTOPAIR_ALARM);
-    } catch {}
-    refreshActiveTab().catch(() => {});
-    return true;
-  }
-  return false;
-}
-
-async function ensureAutoPairAlarm() {
-  if (await isPaired()) return;
-  try {
-    if (!(await chrome.alarms.get(AUTOPAIR_ALARM))) {
-      chrome.alarms.create(AUTOPAIR_ALARM, { periodInMinutes: 1 });
-    }
-  } catch {}
-}
-
-if (chrome.alarms?.onAlarm) {
-  chrome.alarms.onAlarm.addListener((alarm) => {
-    if (alarm?.name === AUTOPAIR_ALARM) void runAutoPairTick();
   });
 }
 
-// If the stored token is ever cleared (401 recovery in bridge-client.js, or
-// the user wiping it from the options page), go back to polling for a fresh
-// pairing window so the browser can re-pair without a reinstall.
 if (chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
     if (changes?.[OPEN_APP_STORAGE_KEY]) {
       syncOpenAppState(changes[OPEN_APP_STORAGE_KEY].newValue);
     }
-    const change = changes?.[STORAGE_KEY_TOKEN];
-    if (!change) return;
-    const newToken = typeof change.newValue === "string" ? change.newValue.trim() : "";
-    if (!newToken) void ensureAutoPairAlarm();
   });
 }
 
@@ -139,28 +120,30 @@ loadOpenAppState().catch(() => {});
 restoreMedia().catch(() => {});
 registerContextMenu();
 
+if (permissionsEventsApi?.onRemoved?.addListener) {
+  permissionsEventsApi.onRemoved.addListener(async (removed) => {
+    if (!removed?.origins?.includes?.("*://*/*")) return;
+    const session = globalThis.browser?.storage?.session || globalThis.chrome?.storage?.session;
+    try {
+      await session?.remove?.(PENDING_WILDCARD_KEY);
+    } catch {}
+    await setDeepSearchEnabled(false, { requestPermission: false }).catch(() => {});
+  });
+}
+
 chrome.runtime.onInstalled.addListener(async (details) => {
   registerContextMenu();
   refreshActiveTab().catch(() => {});
-  // Surface the pairing page on any install/update *if the user hasn't
-  // already paired this browser*. Reloading an unpacked extension fires
-  // `update`, not `install`, so gating only on `install` would silently
-  // skip the onboarding flow for dev builds and users coming from a
-  // pre-bridge LibreGet version.
+  // Remove legacy raw cookie/header sink written by earlier versions.
+  chrome.storage.local.remove("last_download_metadata").catch(() => {});
+  // Surface the pairing page on install/update if this browser has no token yet.
   if (typeof chrome.runtime.openOptionsPage !== "function") return;
   try {
-    const stored = await chrome.storage.local.get("bridge_token");
-    const token = typeof stored?.bridge_token === "string" ? stored.bridge_token.trim() : "";
-    if (!token) {
-      const paired = await runAutoPairTick();
-      if (!paired) {
-        await ensureAutoPairAlarm();
-        chrome.runtime.openOptionsPage().catch(() => {});
-      }
+    const cfg = await loadBridgeConfig();
+    if (!cfg.token) {
+      chrome.runtime.openOptionsPage().catch(() => {});
     }
   } catch {
-    // storage unavailable — fall back to the previous behaviour and only
-    // open on a real install.
     if (details?.reason === "install") {
       chrome.runtime.openOptionsPage().catch(() => {});
     }
@@ -199,16 +182,18 @@ if (menusApi?.onClicked) {
 
     if (result.ok) {
       actionFeedback.showSuccessBadge(tab?.id);
+    } else {
+      actionFeedback.showErrorBadge(tab?.id);
     }
   });
 }
 
 chrome.runtime.onStartup.addListener(() => {
+  const session = globalThis.browser?.storage?.session || globalThis.chrome?.storage?.session;
+  session?.remove?.(PENDING_WILDCARD_KEY)?.catch?.(() => {});
   registerContextMenu();
   loadOpenAppState().catch(() => {});
   refreshActiveTab().catch(() => {});
-  void runAutoPairTick();
-  void ensureAutoPairAlarm();
 });
 
 if (chrome.commands && chrome.commands.onCommand) {
@@ -229,6 +214,8 @@ if (chrome.commands && chrome.commands.onCommand) {
         });
         if (result?.ok && tab.id !== undefined) {
           actionFeedback.showSuccessBadge(tab.id);
+        } else if (tab.id !== undefined) {
+          actionFeedback.showErrorBadge(tab.id);
         }
         return;
       }
@@ -246,15 +233,22 @@ chrome.tabs.onActivated.addListener(() => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (!changeInfo.url && !changeInfo.status) {
+  if ((changeInfo.url || changeInfo.status) && tab?.url) {
+    refreshTabAction(tabId, tab).catch((error) => {
+      console.error("[LibreGet] Failed to refresh tab action:", error);
+    });
+  }
+  if (changeInfo.status !== "complete" || !tab?.url) return;
+  let host;
+  try {
+    host = new URL(tab.url).hostname;
+  } catch {
     return;
   }
-  if (!tab?.url) {
-    return;
-  }
-  refreshTabAction(tabId, tab).catch((error) => {
-    console.error("[LibreGet] Failed to refresh tab action:", error);
-  });
+  if (!shouldTrackCookieDomain(host)) return;
+  const platform = platformForDomain(host);
+  if (!platform) return;
+  debounceCookieCapture(platform);
 });
 
 chrome.windows.onFocusChanged.addListener((windowId) => {
@@ -263,7 +257,22 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
   }
 });
 
+function isAllowedDeepSearchUrl(raw) {
+  if (typeof raw !== "string" || raw === "") return false;
+  if (isSyntheticManifestUrl(raw)) return true;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (chrome.runtime?.id && sender?.id !== chrome.runtime.id) {
+    return false;
+  }
+  if (!msg || typeof msg !== "object") return false;
   if (msg.type === "getDetectedMedia") {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tabId = tabs[0]?.id;
@@ -288,8 +297,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "getH264") {
-    sendResponse({ enabled: isH264Enabled(), block60: isBlock60() });
-    return false;
+    isH264Supported()
+      .then((supported) => sendResponse({ enabled: isH264Enabled(), block60: isBlock60(), supported }))
+      .catch(() => sendResponse({ enabled: false, block60: isBlock60(), supported: false }));
+    return true;
   }
 
   if (msg.type === "toggleH264") {
@@ -298,7 +309,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "toggleSniffer") {
-    setSnifferEnabled(msg.enabled).then((result) => {
+    // Background contexts have no user gesture; popup requests permissions first.
+    setSnifferEnabled(msg.enabled, { requestPermission: false }).then((result) => {
       const effective = isSnifferEnabled();
       sendResponse({
         ok: result?.ok !== false,
@@ -319,8 +331,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // be hundreds of KB); we only fetch it at send time, from the tab that has it.
   if (msg.type === "deep-search-media") {
     const tabId = sender?.tab?.id;
+    const senderTabUrl = sender?.tab?.url || "";
+    const senderFrameUrl = sender?.url || "";
     if (typeof tabId !== "number") return false;
-    if (shouldSkipDeepSearch(msg.pageUrl)) return false;
+    if (!isAllowedDeepSearchUrl(msg.url)) return false;
+    if (shouldSkipDeepSearch(senderTabUrl)) return false;
+    if (senderFrameUrl && senderFrameUrl !== senderTabUrl && shouldSkipDeepSearch(senderFrameUrl)) return false;
     const entry = {
       url: msg.url,
       contentType: msg.format === "dash" ? "application/dash+xml" : "application/x-mpegurl",
@@ -351,7 +367,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "toggleDeepSearch") {
-    setDeepSearchEnabled(msg.enabled)
+    // Background contexts have no user gesture; popup requests permissions first.
+    setDeepSearchEnabled(msg.enabled, { requestPermission: false })
       .then((result) => sendResponse({
         ok: result?.ok !== false,
         enabled: isDeepSearchEnabled(),
@@ -483,10 +500,8 @@ async function handleSendToApp(msg) {
     if (manifestText) {
       message.manifestText = manifestText;
     } else if (isSyntheticManifestUrl(url)) {
-      // The text lived in the page and the page is gone — a reload, a closed
-      // tab, an evicted entry. A synthetic URL is an identity, not an address,
-      // so there is nothing left to download and no fallback to try. Say so
-      // instead of queueing a URL that can only fail at DNS.
+      // The text lived in the page and is now gone. A synthetic URL is an
+      // identity, not a reachable address, so fail without scheme fallback.
       return { ok: false, reason: "manifest_gone" };
     }
   }
@@ -497,41 +512,34 @@ async function handleSendToApp(msg) {
   message.pageUrl = msg.referer || "";
   message.userAgent = navigator.userAgent;
 
-  try {
-    await chrome.storage.local.set({
-      last_download_metadata: {
-        url,
-        referer: referer || "",
-        headers: msg.headers || {},
-        cookies: cookies || [],
-        userAgent: navigator.userAgent,
-        timestamp: Date.now(),
-      },
-    }).catch(() => {});
-  } catch {}
-
   const cookieSummary = summarizeCookies(cookies);
 
-  // Primary path: localhost HTTP bridge (no extension-ID dependency, full
-  // cookie + metadata payload).
   const bridgeResult = await sendViaBridge(message);
   if (bridgeResult?.ok) {
     return { ok: true, viaBridge: true, cookieSummary };
   }
 
-  // Fallback: libreget:// scheme handler. The desktop app is launched (or
-  // brought to focus) and the URL is queued, but cookies aren't forwarded
-  // — the user can pair the bridge from the extension's options page to
-  // get the full experience.
-  const schemeResult = await openLibregetScheme(url);
-  if (schemeResult?.ok) {
-    return { ok: true, viaScheme: true, cookieSummary, bridgeReason: bridgeResult?.reason };
+  // Only fall back to libreget:// when the bridge was not reached at all.
+  // Never fall back after a timeout, 401, or HTTP error (avoids double enqueue
+  // and silently dropping cookies or bypassing desktop errors).
+  if (SCHEME_FALLBACK_REASONS.has(bridgeResult?.reason)) {
+    const schemeResult = await openLibregetScheme(url);
+    if (schemeResult?.ok) {
+      return { ok: true, viaScheme: true, cookieSummary, bridgeReason: bridgeResult?.reason };
+    }
+    return {
+      ok: false,
+      reason: bridgeResult?.reason,
+      error: bridgeResult?.message || schemeResult?.message || "LibreGet is not reachable",
+      bridgeReason: bridgeResult?.reason,
+      schemeReason: schemeResult?.reason,
+    };
   }
   return {
     ok: false,
-    error: bridgeResult?.message || schemeResult?.message || "LibreGet is not reachable",
+    reason: bridgeResult?.reason,
+    error: bridgeResult?.message || "LibreGet could not queue this download",
     bridgeReason: bridgeResult?.reason,
-    schemeReason: schemeResult?.reason,
   };
 }
 
@@ -576,8 +584,31 @@ function isTabGoneError(error) {
 
 const COOKIE_AUTO_CAPTURE_DEBOUNCE_MS = 1500;
 const COOKIE_AUTO_CAPTURE_MIN_INTERVAL_MS = 60_000;
+const COOKIE_THROTTLE_SESSION_KEY = "cookie_last_sent_at";
 const cookieDebounceTimers = new Map();
 const cookieLastSentAt = new Map();
+
+async function getCookieLastSentAt(platform) {
+  if (chrome.storage?.session?.get) {
+    try {
+      const data = await chrome.storage.session.get(COOKIE_THROTTLE_SESSION_KEY);
+      const map = data?.[COOKIE_THROTTLE_SESSION_KEY];
+      if (map && typeof map[platform] === "number") return map[platform];
+    } catch {}
+  }
+  return cookieLastSentAt.get(platform) || 0;
+}
+
+async function setCookieLastSentAt(platform, ts) {
+  cookieLastSentAt.set(platform, ts);
+  if (chrome.storage?.session?.set) {
+    try {
+      const data = await chrome.storage.session.get(COOKIE_THROTTLE_SESSION_KEY);
+      const next = { ...(data?.[COOKIE_THROTTLE_SESSION_KEY] || {}), [platform]: ts };
+      await chrome.storage.session.set({ [COOKIE_THROTTLE_SESSION_KEY]: next });
+    } catch {}
+  }
+}
 
 const TRACKED_COOKIE_NAMES = new Set([
   "__Secure-3PAPISID",
@@ -612,7 +643,6 @@ const TRACKED_COOKIE_NAMES = new Set([
 
 const TRACKED_DOMAIN_SUFFIXES = [
   ".youtube.com",
-  ".google.com",
   ".instagram.com",
   ".tiktok.com",
   ".x.com",
@@ -633,7 +663,7 @@ const TRACKED_DOMAIN_SUFFIXES = [
 
 function platformForDomain(domain) {
   const d = (domain || "").toLowerCase();
-  if (d.endsWith(".youtube.com") || d.endsWith(".google.com") || d === "youtube.com")
+  if (d.endsWith(".youtube.com") || d === "youtube.com")
     return "youtube";
   if (d.endsWith(".instagram.com") || d.endsWith(".cdninstagram.com")) return "instagram";
   if (d.endsWith(".tiktok.com")) return "tiktok";
@@ -677,12 +707,12 @@ async function capturePlatformCookies(platform, force = false) {
     console.debug("[LibreGet] cookie auto-capture disabled", platform);
     return { ok: false, reason: "disabled" };
   }
-  const lastSent = cookieLastSentAt.get(platform) || 0;
+  const lastSent = await getCookieLastSentAt(platform);
   if (!force && Date.now() - lastSent < COOKIE_AUTO_CAPTURE_MIN_INTERVAL_MS) {
     console.debug("[LibreGet] cookie capture throttled", platform);
     return { ok: false, reason: "throttled" };
   }
-  cookieLastSentAt.set(platform, Date.now());
+  await setCookieLastSentAt(platform, Date.now());
 
   let cookies = null;
   try {
@@ -705,81 +735,6 @@ async function capturePlatformCookies(platform, force = false) {
   return { ok: false, reason: response.reason ?? "bridge_failed", response };
 }
 
-async function scanOpenTabsForCookies() {
-  if (!chrome.tabs?.query) return;
-  try {
-    const tabs = await chrome.tabs.query({});
-    const seen = new Set();
-    for (const tab of tabs) {
-      if (!tab.url) continue;
-      let host;
-      try {
-        host = new URL(tab.url).hostname;
-      } catch {
-        continue;
-      }
-      const platform = platformForDomain(host);
-      if (!platform || seen.has(platform)) continue;
-      seen.add(platform);
-      void capturePlatformCookies(platform, true);
-    }
-    if (seen.size === 0) {
-      console.info("[LibreGet] no tracked tabs open at extension load");
-    }
-  } catch (e) {
-    console.warn("[LibreGet] scan tabs failed", e);
-  }
-}
-
-// Scan every tracked platform — useful when the user logged into a service
-// before installing the extension (no cookies.onChanged event was ever fired
-// for that login, and they may not have a tab open right now).
-async function scanAllPlatformsForCookies() {
-  if (!chrome.cookies?.getAll) return;
-  const allPlatforms = [
-    "youtube",
-    "instagram",
-    "tiktok",
-    "twitter",
-    "reddit",
-    "twitch",
-    "vimeo",
-    "bilibili",
-    "soundcloud",
-    "pinterest",
-    "hotmart",
-    "udemy",
-    "rocketseat",
-    "bluesky",
-    "telegram",
-  ];
-  for (const platform of allPlatforms) {
-    try {
-      void capturePlatformCookies(platform, true);
-    } catch (e) {
-      console.warn(`[LibreGet] proactive capture ${platform} failed`, e);
-    }
-  }
-}
-
-scanOpenTabsForCookies();
-// Also do a proactive sweep for users who logged in BEFORE installing the
-// extension (cookies.onChanged never fired, no tab open) — covers SoundCloud,
-// YouTube etc. when the user already had a session in their browser.
-scanAllPlatformsForCookies();
-
-if (chrome.runtime?.onStartup) {
-  chrome.runtime.onStartup.addListener(() => {
-    void scanOpenTabsForCookies();
-    void scanAllPlatformsForCookies();
-  });
-}
-if (chrome.runtime?.onInstalled) {
-  chrome.runtime.onInstalled.addListener(() => {
-    void scanAllPlatformsForCookies();
-  });
-}
-
 if (chrome.cookies?.onChanged) {
   chrome.cookies.onChanged.addListener((change) => {
     const cookie = change.cookie;
@@ -787,23 +742,6 @@ if (chrome.cookies?.onChanged) {
     if (!TRACKED_COOKIE_NAMES.has(cookie.name)) return;
     if (!shouldTrackCookieDomain(cookie.domain)) return;
     const platform = platformForDomain(cookie.domain);
-    if (!platform) return;
-    debounceCookieCapture(platform);
-  });
-}
-
-if (chrome.tabs?.onUpdated) {
-  chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-    if (changeInfo.status !== "complete") return;
-    if (!tab?.url) return;
-    let host;
-    try {
-      host = new URL(tab.url).hostname;
-    } catch {
-      return;
-    }
-    if (!shouldTrackCookieDomain(host)) return;
-    const platform = platformForDomain(host);
     if (!platform) return;
     debounceCookieCapture(platform);
   });

@@ -28,6 +28,14 @@ async function usedKeys() {
     for (const match of code.matchAll(/\btr\(\s*"([a-z0-9_]+)"/g)) {
       keys.add(match[1]);
     }
+    for (const match of code.matchAll(/\bresolveMessage\(\s*"([a-z0-9_]+)"/g)) {
+      keys.add(match[1]);
+    }
+    if (source.includes("error-content.js")) {
+      for (const match of code.matchAll(/:\s*"(error_[a-z0-9_]+)"/g)) {
+        keys.add(match[1]);
+      }
+    }
   }
   return keys;
 }

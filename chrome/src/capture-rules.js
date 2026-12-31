@@ -4,7 +4,7 @@
 //
 // User-editable capture rules: three tables (extensions, content types, regex)
 // that will eventually replace the fixed detection constants in the sniffer.
-// This module is pure logic only — persistence and UI live elsewhere.
+// This module is pure logic only: persistence and UI live elsewhere.
 
 import {
   MEDIA_CONTENT_TYPES,
@@ -63,7 +63,7 @@ function unitMultiplier(unit) {
  * Parse a size rule typed by the user into a comparison descriptor.
  * Accepts ">100 KB", "<1 GB", "=500 KB", ">=2 MB", "<=2 MB", "!=0" and
  * ranges like "500-1000 MB". Units are case-insensitive and base 1024;
- * a bare number is read as bytes. Never throws — invalid input returns null.
+ * a bare number is read as bytes. Never throws; invalid input returns null.
  * @param {string|number|null|undefined} input
  * @returns {{operator: string, size: number}|{operator: "~", min: number, max: number}|null}
  */
@@ -132,10 +132,119 @@ export function matchesSize(bytes, rule) {
   }
 }
 
+export const MAX_REGEX_LENGTH = 500;
+
 /**
- * Pre-compile user regex rules. An invalid pattern disables that single rule
- * and records the error for the UI — it never throws and never affects the
- * other rules.
+ * Rejects patterns likely to cause catastrophic backtracking (length cap or
+ * quantified groups that contain an inner quantifier or alternation).
+ * @param {string} pattern
+ * @returns {string|null} error message when unsafe, or null when safe
+ */
+export function validateRegexSafety(pattern) {
+  if (pattern.length > MAX_REGEX_LENGTH) {
+    return `Pattern too long (max ${MAX_REGEX_LENGTH} characters)`;
+  }
+  const stack = [];
+  let inClass = false;
+  let escaped = false;
+  let prevWasAtom = false;
+  let prevWasQuantifier = false;
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (escaped) {
+      escaped = false;
+      if (ch >= "1" && ch <= "9") {
+        return "Pattern rejected: backreferences are not allowed in capture rules";
+      }
+      prevWasAtom = true;
+      prevWasQuantifier = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") {
+        inClass = false;
+        prevWasAtom = true;
+        prevWasQuantifier = false;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+      prevWasAtom = true;
+      prevWasQuantifier = false;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      prevWasAtom = false;
+      prevWasQuantifier = false;
+      continue;
+    }
+    if (ch === ")") {
+      const group = stack.pop() || { hasQuantifier: false, hasAlternation: false };
+      const next = pattern[i + 1];
+      const nextQuantifier = next === "+" || next === "*" || next === "{";
+      if (nextQuantifier && (group.hasQuantifier || group.hasAlternation)) {
+        return "Pattern rejected: nested quantifier may freeze the browser";
+      }
+      if (stack.length > 0) {
+        if (group.hasQuantifier || nextQuantifier) {
+          stack[stack.length - 1].hasQuantifier = true;
+        }
+        if (group.hasAlternation) {
+          stack[stack.length - 1].hasAlternation = true;
+        }
+      }
+      prevWasAtom = true;
+      prevWasQuantifier = false;
+      continue;
+    }
+    if (ch === "|" && stack.length > 0) {
+      stack[stack.length - 1].hasAlternation = true;
+      prevWasAtom = false;
+      prevWasQuantifier = false;
+      continue;
+    }
+    if (ch === "+" || ch === "*" || ch === "{") {
+      if (prevWasQuantifier) {
+        return "Pattern rejected: nested quantifier may freeze the browser";
+      }
+      if (ch === "{") {
+        const closeBrace = pattern.indexOf("}", i + 1);
+        if (closeBrace !== -1 && /^\d+(?:,\d*)?$/.test(pattern.slice(i + 1, closeBrace))) {
+          i = closeBrace;
+        }
+      }
+      if (prevWasAtom) {
+        if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+        prevWasAtom = false;
+        prevWasQuantifier = true;
+        continue;
+      }
+    }
+    if (ch === "?" && prevWasQuantifier) {
+      continue;
+    }
+    if (ch === "?" && prevWasAtom) {
+      if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+      prevWasAtom = false;
+      prevWasQuantifier = true;
+      continue;
+    }
+    prevWasAtom = ch !== "^" && ch !== "$" && ch !== "?";
+    prevWasQuantifier = false;
+  }
+  return null;
+}
+
+/**
+ * Pre-compile user regex rules. An invalid or unsafe pattern disables that
+ * single rule and records the error for the UI.
  * @param {Array<{pattern?: string, flags?: string, action?: string, ext?: string, enabled?: boolean}|string>} rules
  * @returns {Array<object>} compiled rules
  */
@@ -158,6 +267,14 @@ export function compileRegexRules(rules) {
     if (pattern === "") {
       rule.enabled = false;
       rule.error = "Empty pattern";
+      compiled.push(rule);
+      continue;
+    }
+
+    const safetyError = validateRegexSafety(pattern);
+    if (safetyError) {
+      rule.enabled = false;
+      rule.error = safetyError;
       compiled.push(rule);
       continue;
     }

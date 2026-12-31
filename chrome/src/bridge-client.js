@@ -213,7 +213,7 @@ export async function checkBridgeHealth(
 }
 
 // One-shot auto-pair. If we don't have a token yet, discover the bridge and
-// ask `POST /v1/pair`. That endpoint only returns the token while the user has
+// ask `/v1/pair`. That endpoint only returns the token while the user has
 // an active, single-use, ~120s pairing window open in the desktop app — so
 // this turns "find the token, copy, paste" into a single click in the app.
 export async function autoPair({
@@ -234,16 +234,20 @@ export async function autoPair({
   if (!isLoopbackEndpoint(endpoint)) return { ok: false, reason: "invalid-endpoint" };
 
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  try {
-    const response = await withTimeout(
+  const ask = (method) =>
+    withTimeout(
       fetchImpl(`${endpoint}/v1/pair`, {
-        method: "POST",
+        method,
         redirect: "error",
         signal: controller?.signal,
       }),
       timeoutMs,
       controller
     );
+  try {
+    let response = await ask("POST");
+    // LibreGet 1.0.1 and older only answer GET here.
+    if (response.status === 405) response = await ask("GET");
     if (!response.ok) return { ok: false, reason: "window-closed" };
     const parsed = await response.json().catch(() => null);
     const token = typeof parsed?.token === "string" ? parsed.token.trim() : "";

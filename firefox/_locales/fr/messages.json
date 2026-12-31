@@ -285,6 +285,39 @@
     "message": "Trouvé dans la page"
   },
   "popup_manifest_gone": {
-    "message": "Cette playlist venait d'une page depuis rechargée — rouvrez-la"
+    "message": "Cette playlist venait d'une page depuis rechargée. Rouvrez-la"
+  },
+  "popup_open_app_short": {
+    "message": "Ouvrir l'app"
+  },
+  "popup_deep_search_short": {
+    "message": "Recherche approfondie"
+  },
+  "popup_h264_short": {
+    "message": "Forcer H.264"
+  },
+  "popup_settings": {
+    "message": "Paramètres"
+  },
+  "popup_internal_title": {
+    "message": "Cette page ne peut pas être analysée"
+  },
+  "popup_internal_hint": {
+    "message": "Ouvrez un site web pour détecter les vidéos et l'audio."
+  },
+  "popup_err_unauthorized": {
+    "message": "L'association a expiré. Ouvrez les Paramètres pour la refaire."
+  },
+  "popup_open_settings": {
+    "message": "Ouvrir les Paramètres"
+  },
+  "popup_err_timeout": {
+    "message": "LibreGet n'a pas répondu à temps. Vérifiez la file d'attente de l'app avant de réessayer."
+  },
+  "popup_err_rejected": {
+    "message": "LibreGet a refusé la demande."
+  },
+  "popup_sent_via_link": {
+    "message": "Envoyé par lien (sans cookies)"
   }
 }

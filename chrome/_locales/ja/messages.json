@@ -286,5 +286,38 @@
   },
   "popup_manifest_gone": {
     "message": "そのプレイリストは再読み込みされたページで見つかりました。ページを開き直してください"
+  },
+  "popup_open_app_short": {
+    "message": "アプリを開く"
+  },
+  "popup_deep_search_short": {
+    "message": "ディープ検索"
+  },
+  "popup_h264_short": {
+    "message": "H.264 を強制"
+  },
+  "popup_settings": {
+    "message": "設定"
+  },
+  "popup_internal_title": {
+    "message": "このページは検出対象外です"
+  },
+  "popup_internal_hint": {
+    "message": "動画や音声を検出するには、ウェブサイトを開いてください。"
+  },
+  "popup_err_unauthorized": {
+    "message": "ペアリングの有効期限が切れました。設定を開いて再ペアリングしてください。"
+  },
+  "popup_open_settings": {
+    "message": "設定を開く"
+  },
+  "popup_err_timeout": {
+    "message": "LibreGet の応答がタイムアウトしました。再試行する前にアプリのキューを確認してください。"
+  },
+  "popup_err_rejected": {
+    "message": "LibreGet がリクエストを拒否しました。"
+  },
+  "popup_sent_via_link": {
+    "message": "リンクで送信しました（クッキーなし）"
   }
 }

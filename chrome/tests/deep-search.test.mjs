@@ -178,8 +178,8 @@ test("shouldReadBody refuses a missing or empty content type", () => {
   assert.equal(shouldReadBody(undefined, null), false);
 });
 
-test("shouldReadBody refuses a body over 4 MB", () => {
-  const cap = 4 * 1024 * 1024;
+test("shouldReadBody refuses a body over 1.5 MB", () => {
+  const cap = 1_500_000;
   assert.equal(shouldReadBody("application/json", String(cap)), true);
   assert.equal(shouldReadBody("application/json", String(cap + 1)), false);
   assert.equal(shouldReadBody("application/x-mpegURL", String(50 * 1024 * 1024)), false);
@@ -306,5 +306,108 @@ test("the MAIN-world probe stays inside a host permission the extension always h
       // toggle that asks for the wildcard.
       assert.ok(covered, `${pattern} is not covered by a fixed host permission`);
     }
+  }
+});
+
+test("setDeepSearchEnabled with requestPermission=false checks contains() and never calls request()", async () => {
+  const previous = globalThis.chrome;
+  const calls = { contains: 0, request: 0 };
+  const storage = {};
+  const registered = new Set();
+
+  globalThis.chrome = {
+    permissions: {
+      contains: async () => { calls.contains += 1; return false; },
+      request: async () => { calls.request += 1; return true; },
+    },
+    storage: {
+      local: {
+        get: async () => ({ ...storage }),
+        set: async (patch) => Object.assign(storage, patch),
+      },
+    },
+    scripting: {
+      registerContentScripts: async (scripts) => {
+        for (const s of scripts) registered.add(s.id);
+      },
+      unregisterContentScripts: async ({ ids } = {}) => {
+        for (const id of ids || []) registered.delete(id);
+      },
+    },
+  };
+
+  try {
+    const modUrl = new URL("../src/deep-search-toggle.js", import.meta.url);
+    modUrl.searchParams.set("_t", String(Math.random()));
+    const mod = await import(modUrl.href);
+
+    const denied = await mod.setDeepSearchEnabled(true, { requestPermission: false });
+    assert.deepEqual(denied, { ok: false, reason: "permission_denied" });
+    assert.equal(calls.contains, 1);
+    assert.equal(calls.request, 0);
+  } finally {
+    if (previous === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previous;
+  }
+});
+
+test("concurrent setDeepSearchEnabled calls serialize cleanly without duplicate ID errors", async () => {
+  const previous = globalThis.chrome;
+  const storage = {};
+  const registered = new Set();
+
+  globalThis.chrome = {
+    permissions: {
+      contains: async () => true,
+      request: async () => true,
+    },
+    storage: {
+      local: {
+        get: async () => ({ ...storage }),
+        set: async (patch) => Object.assign(storage, patch),
+      },
+    },
+    scripting: {
+      registerContentScripts: async (scripts) => {
+        await new Promise((r) => setTimeout(r, 5));
+        for (const s of scripts) {
+          if (registered.has(s.id)) throw new Error(`duplicate id: ${s.id}`);
+          registered.add(s.id);
+        }
+      },
+      unregisterContentScripts: async ({ ids } = {}) => {
+        await new Promise((r) => setTimeout(r, 2));
+        for (const id of ids || []) registered.delete(id);
+      },
+    },
+  };
+
+  try {
+    const modUrl = new URL("../src/deep-search-toggle.js", import.meta.url);
+    modUrl.searchParams.set("_t", String(Math.random()));
+    const mod = await import(modUrl.href);
+
+    const [a, b] = await Promise.all([
+      mod.setDeepSearchEnabled(true, { requestPermission: false }),
+      mod.setDeepSearchEnabled(true, { requestPermission: false }),
+    ]);
+    assert.deepEqual(a, { ok: true });
+    assert.deepEqual(b, { ok: true });
+    assert.equal(mod.isDeepSearchEnabled(), true);
+    assert.equal(storage.libreget_deep_search_enabled, true);
+    assert.deepEqual([...registered].sort(), ["libreget-deep-search-bridge", "libreget-deep-search-main"]);
+
+    // Off click queued behind an active enable wins.
+    const [, off] = await Promise.all([
+      mod.setDeepSearchEnabled(true, { requestPermission: false }),
+      mod.setDeepSearchEnabled(false, { requestPermission: false }),
+    ]);
+    assert.deepEqual(off, { ok: true });
+    assert.equal(mod.isDeepSearchEnabled(), false);
+    assert.equal(storage.libreget_deep_search_enabled, false);
+    assert.equal(registered.size, 0);
+  } finally {
+    if (previous === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previous;
   }
 });

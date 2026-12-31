@@ -4,13 +4,13 @@
  * Packages the Chrome extension into a .zip ready for Chrome Web Store upload.
  *
  * Usage:
- *   node browser-extension/chrome/scripts/package.mjs [--version X.Y.Z] [--output path/to/output.zip]
+ *   node chrome/scripts/package.mjs [--version X.Y.Z] [--output path/to/output.zip]
  *
  * What it does:
- *   1. Copies browser-extension/chrome/ into a temp directory
+ *   1. Copies chrome/ into a temp directory
  *   2. Strips the "key" field from manifest.json (CWS assigns its own)
  *   3. If --version is given, overwrites manifest.json "version" field
- *   4. Removes dev-only files (tests/, scripts/, CHPR.md, README.md, package.json)
+ *   4. Removes dev-only files (tests/, scripts/, docs/, CHPR.md, README.md, package.json, .DS_Store)
  *   5. Creates a .zip archive
  */
 
@@ -21,7 +21,7 @@ import zlib from "node:zlib";
 
 const EXTENSION_DIR = resolve(import.meta.dirname, "..");
 
-const DEV_ONLY = ["tests", "scripts", "CHPR.md", "README.md", "package.json"];
+const DEV_ONLY = ["tests", "scripts", "docs", "CHPR.md", "README.md", "package.json", ".DS_Store"];
 
 function parseArgs() {
   const args = process.argv.slice(2);
@@ -82,7 +82,7 @@ function walkDir(dir, root = dir) {
  * Implements the ZIP format (local file headers + central directory + EOCD)
  * with DEFLATE compression via node:zlib.
  */
-function createZip(sourceDir, outputPath) {
+async function createZip(sourceDir, outputPath) {
   const files = walkDir(sourceDir);
   const fd = createWriteStream(outputPath);
   const centralEntries = [];
@@ -165,7 +165,11 @@ function createZip(sourceDir, outputPath) {
   eocd.writeUInt16LE(0, 20);                    // comment length
 
   writeBuffer(eocd);
-  fd.end();
+  await new Promise((resolve, reject) => {
+    fd.once("finish", resolve);
+    fd.once("error", reject);
+    fd.end();
+  });
 }
 
 /** CRC-32 (ISO 3309) — same algorithm as used by ZIP. */
@@ -196,7 +200,7 @@ try {
   removeDevFiles(stageDir);
 
   console.log(`Creating ${basename(output)}...`);
-  createZip(stageDir, output);
+  await createZip(stageDir, output);
 
   console.log(`Done: ${output}`);
 } finally {

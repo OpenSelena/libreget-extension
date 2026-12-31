@@ -286,5 +286,38 @@
   },
   "popup_manifest_gone": {
     "message": "该播放列表来自已重新加载的页面，请重新打开"
+  },
+  "popup_open_app_short": {
+    "message": "打开应用"
+  },
+  "popup_deep_search_short": {
+    "message": "深度搜索"
+  },
+  "popup_h264_short": {
+    "message": "强制使用 H.264"
+  },
+  "popup_settings": {
+    "message": "设置"
+  },
+  "popup_internal_title": {
+    "message": "无法检测此页面"
+  },
+  "popup_internal_hint": {
+    "message": "打开网站即可检测视频和音频。"
+  },
+  "popup_err_unauthorized": {
+    "message": "配对已过期。请打开设置重新配对。"
+  },
+  "popup_open_settings": {
+    "message": "打开设置"
+  },
+  "popup_err_timeout": {
+    "message": "LibreGet 响应超时。重试前请先检查应用内的队列。"
+  },
+  "popup_err_rejected": {
+    "message": "LibreGet 拒绝了请求。"
+  },
+  "popup_sent_via_link": {
+    "message": "已通过链接发送（不含 Cookie）"
   }
 }

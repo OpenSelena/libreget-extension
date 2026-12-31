@@ -1,7 +1,7 @@
 // A playlist that only ever existed as a `blob:` has no address the desktop app
 // could fetch, so deep search gives it an identity instead of a location and
 // sends the playlist text alongside. The host is a reserved `.invalid` name
-// (RFC 2606): it can never resolve, which is the point — if anything ever tries
+// (RFC 2606): it can never resolve, which is the point: if anything ever tries
 // to fetch one of these, that is a bug and it should fail loudly.
 //
 // deep-search.js runs in the page as a plain script and cannot import this

@@ -1,5 +1,8 @@
 name: CI & Release
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -11,12 +14,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
       - name: Run Extension Unit Tests
         run: npm test
+      - name: Verify Package Build
+        run: |
+          TMP_DIST="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIST"' EXIT
+          node chrome/scripts/package.mjs --output "$TMP_DIST/libreget-chrome-extension.zip"
+          (cd firefox && zip -FS -r "$TMP_DIST/libreget-firefox-extension.zip" . -x '*.git*' 'docs/*' 'tests/*' 'scripts/*' 'package.json' '*.DS_Store')
 
   release:
     needs: test
@@ -25,11 +34,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build Extension Packages
         run: npm run build
       - name: Create Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
             dist/libreget-chrome-extension.zip

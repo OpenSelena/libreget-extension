@@ -49,18 +49,18 @@ const FAKE_COOKIES = {
   ],
 };
 
-test("extracts cookies for a known platform", async () => {
+test("extracts cookies for a known platform without broad .google.com cookies", async () => {
   const cookies = await extractCookiesForPlatform(
     "youtube",
     mockGetAllCookies(FAKE_COOKIES)
   );
 
   assert.ok(cookies);
-  assert.equal(cookies.length, 3);
+  assert.equal(cookies.length, 2);
   assert.equal(cookies[0].name, "LOGIN_INFO");
   assert.equal(cookies[0].httpOnly, true);
-  assert.equal(cookies[2].name, "SID");
-  assert.equal(cookies[2].domain, ".google.com");
+  assert.equal(cookies[1].name, "PREF");
+  assert.equal(cookies[1].domain, ".youtube.com");
 });
 
 test("converts expirationDate to integer expires field", async () => {

@@ -162,7 +162,7 @@ test("describeRegexTest names the row that blocks a URL", () => {
   const result = describeRegexTest("https://x.bilivideo.com/live-bvc/a.m4s", TEST_RULES);
   assert.equal(result.state, "blocked");
   assert.equal(result.url, "");
-  assert.match(result.text, /^Rule 1 blocks this URL/);
+  assert.equal(result.text, "Rule 1 blocks this URL: it is never captured.");
 });
 
 test("describeRegexTest shows the URL an accept rule rebuilds", () => {
@@ -174,7 +174,7 @@ test("describeRegexTest shows the URL an accept rule rebuilds", () => {
   assert.equal(result.url, "https://cdn.example.com/v/f.mp4?x=1");
   assert.equal(
     result.text,
-    "Rule 2 matches — captured as https://cdn.example.com/v/f.mp4?x=1 (saved as .mp4)",
+    "Rule 2 matches: captured as https://cdn.example.com/v/f.mp4?x=1 (saved as .mp4)",
   );
 });
 
@@ -184,14 +184,14 @@ test("describeRegexTest says so when a rule matches without rewriting", () => {
   ]);
   assert.equal(result.state, "accepted");
   assert.equal(result.url, "https://cdn.example.com/v/f.mp4");
-  assert.equal(result.text, "Rule 1 matches — captured as is.");
+  assert.equal(result.text, "Rule 1 matches: captured as is.");
 });
 
 test("describeRegexTest falls through when nothing matches", () => {
   const result = describeRegexTest("https://other.example/f.mp4", TEST_RULES);
   assert.equal(result.state, "no-match");
   assert.equal(result.url, "");
-  assert.match(result.text, /^No rule matched/);
+  assert.equal(result.text, "No rule matched: the extension and content-type tables decide this URL.");
 });
 
 test("describeRegexTest survives a broken pattern and keeps the row numbers", () => {

@@ -1,5 +1,5 @@
 export const DEFAULT_PLATFORM_COOKIE_DOMAINS = Object.freeze({
-  youtube: [".youtube.com", ".google.com"],
+  youtube: [".youtube.com"],
   instagram: [".instagram.com", ".cdninstagram.com", ".fbcdn.net"],
   tiktok: [".tiktok.com", ".tiktokcdn.com"],
   twitter: [".twitter.com", ".x.com"],

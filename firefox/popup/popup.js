@@ -6,7 +6,7 @@ import { extractSendableHeaders } from "../src/header-allowlist.js";
 import { pairTracks } from "../src/track-pairing.js";
 import { estimateHlsSize } from "../src/hls-size.js";
 import { formatBytes } from "../src/format-size.js";
-import { isListableMedia } from "../src/media-list.js";
+import { isInternalPageUrl, isListableMedia } from "../src/media-list.js";
 import { captureCookiesForTab } from "../src/cookie-capture.js";
 
 const APP_URL = "https://github.com/OpenSelena/libreget/releases/latest";
@@ -14,10 +14,18 @@ const APP_URL = "https://github.com/OpenSelena/libreget/releases/latest";
 const tr = (k, ...subs) =>
   (chrome.i18n?.getMessage?.(k, subs.length ? subs.map(String) : undefined) || k);
 
+// The options page stores the theme; both pages share the extension origin.
+if (typeof document !== "undefined") {
+  try {
+    if (localStorage.getItem("libreget-extension-theme") === "light") {
+      document.documentElement.dataset.theme = "light";
+    }
+  } catch {}
+}
+
 const SVG = {
   play: `<svg viewBox="0 0 20 20" fill="currentColor"><path d="M6.5 4v12l10-6z"/></svg>`,
-  check: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path class="checkmark-path" d="M4 10.5l4 4 8-8"/></svg>`,
-  checkStatic: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l4 4 8-8"/></svg>`,
+  check: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l4 4 8-8"/></svg>`,
   download: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v10M6 9.5L10 13l4-3.5M4 16h12"/></svg>`,
   arrow: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3v8M5 8l3 3 3-3"/></svg>`,
   warning: `<svg viewBox="0 0 20 20" fill="currentColor"><path d="M10 2L1.5 17h17L10 2zm-.75 5.5h1.5v4h-1.5v-4zm.75 6.25a.75.75 0 100-1.5.75.75 0 000 1.5z"/></svg>`,
@@ -28,6 +36,8 @@ let pageTitle = "";
 let pageThumbnail = "";
 
 function localizeStatic() {
+  const uiLang = chrome.i18n?.getUILanguage?.();
+  if (uiLang) document.documentElement.lang = uiLang;
   const openApp = tr("popup_open_app_label");
   const sniffer = tr("popup_sniffer_label");
   const h264 = tr("popup_h264_label");
@@ -44,14 +54,34 @@ function localizeStatic() {
   const deepWrap = document.getElementById("deep-search-group");
   if (deepWrap && deep) deepWrap.title = deep;
   if (deep) document.getElementById("deep-search-toggle")?.setAttribute("aria-label", deep);
+  setText("open-app-label", tr("popup_open_app_short"));
+  setText("sniffer-label", sniffer);
+  setText("deep-search-label", tr("popup_deep_search_short"));
+  setText("h264-label", tr("popup_h264_short"));
+  setText("open-options-btn", tr("popup_settings"));
   const ckLabel = document.getElementById("cookie-capture-label");
   if (ckLabel) ckLabel.textContent = tr("popup_ck_btn");
   const ckHint = document.getElementById("cookie-capture-hint");
   if (ckHint) ckHint.textContent = tr("popup_ck_hint");
 }
 
+function setText(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function openOptions() {
+  const opened = chrome.runtime.openOptionsPage?.();
+  if (opened && typeof opened.finally === "function") {
+    opened.catch(() => {}).finally(() => window.close());
+  } else {
+    window.close();
+  }
+}
+
 async function init() {
   localizeStatic();
+  document.getElementById("open-options-btn")?.addEventListener("click", openOptions);
   const toggle = document.getElementById("sniffer-toggle");
   const openAppToggle = document.getElementById("open-app-toggle");
 
@@ -65,8 +95,13 @@ async function init() {
 
   initCookieCapture(activeTab);
 
+  const h264Group = document.getElementById("h264-group");
   const h264Toggle = document.getElementById("h264-toggle");
-  chrome.runtime.sendMessage({ type: "getH264" }, (r) => { if (r && h264Toggle) h264Toggle.checked = r.enabled; });
+  chrome.runtime.sendMessage({ type: "getH264" }, (r) => {
+    if (!r) return;
+    if (h264Group) h264Group.hidden = r.supported === false;
+    if (h264Toggle) h264Toggle.checked = Boolean(r.enabled);
+  });
   h264Toggle?.addEventListener("change", () => {
     chrome.runtime.sendMessage({ type: "toggleH264", enabled: h264Toggle.checked }, (r) => { if (r && h264Toggle.checked !== r.enabled) h264Toggle.checked = r.enabled; });
   });
@@ -88,18 +123,11 @@ async function init() {
 
   toggle.addEventListener("change", async () => {
     const requested = toggle.checked;
-    if (requested && chrome.permissions?.request) {
-      try {
-        const granted = await chrome.permissions.request({ origins: ["*://*/*"] });
-        if (!granted) {
-          toggle.checked = false;
-          if (currentData) {
-            currentData.snifferEnabled = false;
-            render();
-          }
-          return;
-        }
-      } catch {
+    if (requested) {
+      setPendingWildcardEnable("sniffer");
+      const granted = await requestWildcardFromGesture();
+      if (!granted) {
+        setPendingWildcardEnable(null);
         toggle.checked = false;
         if (currentData) {
           currentData.snifferEnabled = false;
@@ -109,6 +137,7 @@ async function init() {
       }
     }
     chrome.runtime.sendMessage({ type: "toggleSniffer", enabled: requested }, (response) => {
+      setPendingWildcardEnable(null);
       const effective = response?.enabled ?? requested;
       if (toggle.checked !== effective) toggle.checked = effective;
       if (currentData) {
@@ -134,9 +163,36 @@ async function init() {
   });
 }
 
+// Media detection and Deep search need the wildcard from
+// optional_host_permissions, which the browser only grants from a user gesture.
+function permissionsApi() {
+  return globalThis.browser?.permissions || globalThis.chrome?.permissions || null;
+}
+
+async function requestWildcardFromGesture() {
+  const api = permissionsApi();
+  if (!api?.request) return true;
+  try {
+    return await api.request({ origins: ["*://*/*"] });
+  } catch {
+    return false;
+  }
+}
+
+// Firefox can close the popup while its permission prompt is open (bug 1798454),
+// so the background needs to know which toggle to apply once access is granted.
+// Never await this: it would cost the gesture that permissions.request() needs.
+export function setPendingWildcardEnable(target) {
+  const session = globalThis.browser?.storage?.session || globalThis.chrome?.storage?.session;
+  if (!session) return;
+  const write = target
+    ? session.set({ pending_wildcard_enable: target })
+    : session.remove("pending_wildcard_enable");
+  write?.catch(() => {});
+}
+
 // Deep search hooks the page itself, so it stays opt-in and only appears where
-// the browser can register a MAIN-world content script — Chrome 111+ and
-// Firefox 128+. Older Firefox simply never sees the control.
+// the browser can register a MAIN-world content script.
 function initDeepSearchToggle() {
   const group = document.getElementById("deep-search-group");
   const toggle = document.getElementById("deep-search-toggle");
@@ -148,9 +204,20 @@ function initDeepSearchToggle() {
     toggle.checked = Boolean(response.enabled);
   });
 
-  toggle.addEventListener("change", () => {
+  toggle.addEventListener("change", async () => {
     const requested = toggle.checked;
+    if (requested) {
+      setPendingWildcardEnable("deep_search");
+      const granted = await requestWildcardFromGesture();
+      if (!granted) {
+        setPendingWildcardEnable(null);
+        toggle.checked = false;
+        group.title = tr("popup_deep_search_denied");
+        return;
+      }
+    }
     chrome.runtime.sendMessage({ type: "toggleDeepSearch", enabled: requested }, (response) => {
+      setPendingWildcardEnable(null);
       const effective = response?.enabled ?? requested;
       if (toggle.checked !== effective) toggle.checked = effective;
       if (response?.reason === "permission_denied") {
@@ -160,8 +227,9 @@ function initDeepSearchToggle() {
   });
 }
 
-function determineState(data) {
+export function determineState(data) {
   if (!data) return "loading";
+  if (isInternalPageUrl(data.tabUrl)) return "internal_page";
   if (data.pageDetected?.platform) return "known_platform";
   if (data.media?.length > 0) return "media_detected";
   if (!data.snifferEnabled) return "sniffer_off";
@@ -171,7 +239,6 @@ function determineState(data) {
 function render() {
   const state = determineState(currentData);
   const content = document.getElementById("content");
-  document.querySelector(".popup").classList.toggle("dimmed", state === "sniffer_off");
   content.innerHTML = "";
 
   const renderers = {
@@ -179,6 +246,7 @@ function render() {
     media_detected: renderMediaDetected,
     listening: renderListening,
     sniffer_off: renderSnifferOff,
+    internal_page: renderInternalPage,
   };
 
   (renderers[state] || renderListening)(content);
@@ -221,7 +289,6 @@ function renderMediaDetected(container) {
 function renderListening(container) {
   container.innerHTML = `
     <div class="state-empty" role="status">
-      <div class="listening-dot" aria-hidden="true"></div>
       <span class="state-title">${escapeHtml(tr("popup_listening_title"))}</span>
       <span class="state-hint">${escapeHtml(tr("popup_listening_hint"))}</span>
     </div>
@@ -233,6 +300,15 @@ function renderSnifferOff(container) {
     <div class="state-empty" role="status">
       <span class="state-title">${escapeHtml(tr("popup_paused_title"))}</span>
       <span class="state-hint">${escapeHtml(tr("popup_paused_hint"))}</span>
+    </div>
+  `;
+}
+
+function renderInternalPage(container) {
+  container.innerHTML = `
+    <div class="state-empty" role="status">
+      <span class="state-title">${escapeHtml(tr("popup_internal_title"))}</span>
+      <span class="state-hint">${escapeHtml(tr("popup_internal_hint"))}</span>
     </div>
   `;
 }
@@ -370,7 +446,7 @@ function createMediaItem(name, meta, sendFn) {
     btn.dataset.busy = "1";
     const result = await sendFn();
     if (result.ok) {
-      btn.innerHTML = SVG.checkStatic;
+      btn.innerHTML = SVG.check;
       btn.classList.add("item-success");
       setTimeout(() => window.close(), 800);
     } else {
@@ -397,12 +473,15 @@ async function handleDownload(btn, url, platform, mediaEntry) {
     btn.classList.add("success");
     btn.querySelector(".btn-icon").innerHTML = SVG.check;
     btn.querySelector(".btn-label").textContent = tr("popup_sent");
-    const summaryText = formatCookieSummary(result.cookieSummary);
+    // The libreget:// fallback carries only the URL, so no cookie count applies.
+    const summaryText = result.viaScheme
+      ? tr("popup_sent_via_link")
+      : formatCookieSummary(result.cookieSummary);
     const metaEl = btn.querySelector(".btn-meta");
     if (metaEl) metaEl.textContent = summaryText;
     setTimeout(() => window.close(), summaryText ? 1600 : 1000);
   } else {
-    showError(btn.closest(".primary-action"), result.reason);
+    showError(btn.closest(".primary-action"), result.reason, result.error);
   }
 }
 
@@ -426,17 +505,28 @@ async function handleBatchDownload(btn, groups) {
     btn.querySelector(".btn-label").textContent = tr("popup_sent_failed", result.sent, result.failed);
     delete btn.dataset.busy;
   } else {
-    showError(btn.closest(".secondary-action") || btn.parentElement);
+    showError(btn.closest(".secondary-action") || btn.parentElement, result.reason, result.error);
   }
 }
 
-function showError(container, reason) {
-  // "LibreGet is not running" is the usual cause, but not the only one, and
-  // showing it for a playlist whose page went away sends the user off to debug
-  // the wrong thing.
-  const message = reason === "manifest_gone"
-    ? tr("popup_manifest_gone")
-    : tr("popup_not_running");
+// "LibreGet is not running" is the usual cause, but not the only one, and
+// showing it for a playlist whose page went away sends the user off to debug
+// the wrong thing.
+export function describeSendError(reason, error) {
+  switch (reason) {
+    case "manifest_gone": return tr("popup_manifest_gone");
+    case "unauthorized": return tr("popup_err_unauthorized");
+    case "timeout": return tr("popup_err_timeout");
+    case "http-error": return error || tr("popup_err_rejected");
+    default: return tr("popup_not_running");
+  }
+}
+
+function showError(container, reason, error) {
+  const message = describeSendError(reason, error);
+  const unauthorized = reason === "unauthorized";
+  const primaryAction = unauthorized ? "settings" : "retry";
+  const primaryLabel = unauthorized ? tr("popup_open_settings") : tr("popup_try_again");
   container.innerHTML = `
     <div class="error-box">
       <div class="error-header">
@@ -444,13 +534,14 @@ function showError(container, reason) {
         <span class="error-message">${escapeHtml(message)}</span>
       </div>
       <div class="error-actions">
-        <button class="error-btn error-btn-primary" data-action="retry">${escapeHtml(tr("popup_try_again"))}</button>
+        <button class="error-btn error-btn-primary" data-action="${primaryAction}">${escapeHtml(primaryLabel)}</button>
         <button class="error-btn error-btn-secondary" data-action="open">${escapeHtml(tr("popup_get_app"))}</button>
       </div>
     </div>
   `;
 
-  container.querySelector('[data-action="retry"]').addEventListener("click", render);
+  container.querySelector(`[data-action="${primaryAction}"]`)
+    .addEventListener("click", unauthorized ? openOptions : render);
   container.querySelector('[data-action="open"]').addEventListener("click", () => {
     chrome.tabs.create({ url: APP_URL });
   });
@@ -481,6 +572,8 @@ function sendToApp(url, platform, mediaEntry) {
       resolve({
         ok: response?.ok ?? false,
         reason: response?.reason ?? null,
+        error: response?.error ?? null,
+        viaScheme: Boolean(response?.viaScheme),
         cookieSummary: response?.cookieSummary ?? null,
       });
     });
@@ -495,8 +588,8 @@ async function sendPair(pair) {
   return { ok: video.ok && audio.ok, cookieSummary: video.cookieSummary ?? audio.cookieSummary };
 }
 
-// An m3u8 has no size worth showing — the manifest is a few KB while the media
-// behind it is hundreds of MB — so the row starts without one and fills in once
+// An m3u8 has no size worth showing (the manifest is a few KB while the media
+// behind it is hundreds of MB), so the row starts without one and fills in once
 // a few segments have been sampled. Failure is silent: the row simply keeps the
 // domain it already shows.
 function attachHlsSizeEstimate(item, master, fallbackMeta) {
@@ -516,6 +609,7 @@ function attachHlsSizeEstimate(item, master, fallbackMeta) {
 async function sendBatch(groups) {
   let sent = 0;
   let failed = 0;
+  let firstFailure = null;
 
   for (const group of groups) {
     if (!group.master) continue;
@@ -537,7 +631,12 @@ async function sendBatch(groups) {
     try {
       await new Promise((resolve) => {
         chrome.runtime.sendMessage(msg, (response) => {
-          if (response?.ok) sent++; else failed++;
+          if (response?.ok) {
+            sent++;
+          } else {
+            failed++;
+            firstFailure ??= response;
+          }
           resolve();
         });
       });
@@ -546,7 +645,7 @@ async function sendBatch(groups) {
     await new Promise(r => setTimeout(r, 200));
   }
 
-  return { sent, failed, ok: failed === 0 };
+  return { sent, failed, ok: failed === 0, reason: firstFailure?.reason, error: firstFailure?.error };
 }
 
 function groupHlsManifests(media) {
@@ -603,8 +702,8 @@ function pickBestMedia(media) {
     return audioItems.reduce((best, m) => (m.contentLength > best.contentLength ? m : best), audioItems[0]);
   }
 
-  // A DASH manifest carries no useful size, so it can only be picked by recency
-  // — and without this a page whose only media is an mpd renders as "listening"
+  // A DASH manifest carries no useful size, so it can only be picked by recency.
+  // Without this a page whose only media is an mpd renders as "listening"
   // while the item sits in the list underneath.
   const dashItems = media.filter(m => m.mediaType === "dash");
   if (dashItems.length > 0) {
@@ -660,10 +759,13 @@ function truncate(str, max) {
   return str.length > max ? str.substring(0, max) + "\u2026" : str;
 }
 
-function escapeHtml(str) {
-  const d = document.createElement("div");
-  d.textContent = str;
-  return d.innerHTML;
+export function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function initCookieCapture(activeTab) {
@@ -732,4 +834,4 @@ function explainFailure(result) {
   }
 }
 
-init();
+if (typeof document !== "undefined") init();

@@ -285,6 +285,39 @@
     "message": "Trovato nella pagina"
   },
   "popup_manifest_gone": {
-    "message": "Quella playlist veniva da una pagina poi ricaricata — riaprila"
+    "message": "Quella playlist veniva da una pagina poi ricaricata. Riaprila"
+  },
+  "popup_open_app_short": {
+    "message": "Apri l'app"
+  },
+  "popup_deep_search_short": {
+    "message": "Ricerca approfondita"
+  },
+  "popup_h264_short": {
+    "message": "Forza H.264"
+  },
+  "popup_settings": {
+    "message": "Impostazioni"
+  },
+  "popup_internal_title": {
+    "message": "Impossibile analizzare questa pagina"
+  },
+  "popup_internal_hint": {
+    "message": "Apri un sito web per rilevare video e audio."
+  },
+  "popup_err_unauthorized": {
+    "message": "Abbinamento scaduto. Apri Impostazioni per abbinare di nuovo."
+  },
+  "popup_open_settings": {
+    "message": "Apri Impostazioni"
+  },
+  "popup_err_timeout": {
+    "message": "LibreGet non ha risposto in tempo. Controlla la coda nell'app prima di riprovare."
+  },
+  "popup_err_rejected": {
+    "message": "LibreGet ha rifiutato la richiesta."
+  },
+  "popup_sent_via_link": {
+    "message": "Inviato tramite link (senza cookie)"
   }
 }

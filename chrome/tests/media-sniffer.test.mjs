@@ -4,13 +4,16 @@ import assert from "node:assert/strict";
 import {
   MAX_MEDIA_PER_PAGE,
   MAX_PENDING_REQUESTS,
+  MAX_STORED_PAGES,
   compactMediaEntry,
   filterRequestHeaders,
+  filterStoredRequestHeaders,
   isIgnoredResourceType,
   mergeStoredMedia,
   needsStoredCompaction,
   trimPageMedia,
   trimPendingRequests,
+  trimStoredPages,
 } from "../src/media-sniffer.js";
 
 function pendingOfSize(size) {
@@ -182,14 +185,37 @@ test("compactMediaEntry returns same reference when already clean and strips leg
     url: "https://cdn.example.com/b.mp4",
     requestHeaders: [
       { name: "Sec-Fetch-Site", value: "same-site" },
+      { name: "Referer", value: "https://example.com/" },
       { name: "Cookie", value: "c=1" },
+      { name: "Authorization", value: "Bearer secret" },
     ],
     responseHeaders: [{ name: "ETag", value: "abc" }],
   };
   const compacted = compactMediaEntry(dirty);
   assert.notEqual(compacted, dirty);
-  assert.deepEqual(compacted.requestHeaders, [{ name: "Cookie", value: "c=1" }]);
+  assert.deepEqual(compacted.requestHeaders, [{ name: "Referer", value: "https://example.com/" }]);
   assert.deepEqual(compacted.responseHeaders, []);
+  assert.deepEqual(filterStoredRequestHeaders(dirty.requestHeaders), [
+    { name: "Referer", value: "https://example.com/" },
+  ]);
+});
+
+test("trimStoredPages evicts oldest pages above MAX_STORED_PAGES", () => {
+  const pages = new Map();
+  const evicted = [];
+  for (let i = 0; i < MAX_STORED_PAGES + 5; i++) {
+    pages.set(`https://example.com/p${i}`, new Map());
+  }
+  const dropped = trimStoredPages(pages, MAX_STORED_PAGES, (key) => evicted.push(key));
+  assert.equal(dropped, 5);
+  assert.equal(pages.size, MAX_STORED_PAGES);
+  assert.deepEqual(evicted, [
+    "https://example.com/p0",
+    "https://example.com/p1",
+    "https://example.com/p2",
+    "https://example.com/p3",
+    "https://example.com/p4",
+  ]);
 });
 
 test("needsStoredCompaction detects oversized pages and legacy unstripped headers", () => {
@@ -307,6 +333,96 @@ test("recordDetectedMedia, onSuspend flush, and restoreMedia keep storage bounde
     assert.equal(xStored.media.length, MAX_MEDIA_PER_PAGE);
     assert.equal(xStored.media[0][0], "https://video.twimg.com/v12.mp4");
     assert.equal(xStored.media[MAX_MEDIA_PER_PAGE - 1][0], `https://video.twimg.com/v${MAX_MEDIA_PER_PAGE + 11}.mp4`);
+  } finally {
+    if (previousChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previousChrome;
+  }
+});
+
+test("restoreMedia keeps live tab detection, evicts oldest stored pages from disk, and restores session auth headers", async () => {
+  const now = Date.now();
+  const storageBacking = {};
+  for (let i = 0; i < MAX_STORED_PAGES + 50; i++) {
+    storageBacking[`media_page:https://old.example/${i}`] = {
+      savedAt: now - (MAX_STORED_PAGES + 50 - i) * 1000,
+      media: [
+        [
+          `https://cdn.example/${i}.mp4`,
+          {
+            url: `https://cdn.example/${i}.mp4`,
+            detectedAt: now - 1000,
+            requestHeaders: [{ name: "Referer", value: `https://old.example/${i}` }],
+            responseHeaders: [],
+          },
+        ],
+      ],
+    };
+  }
+  const sessionBacking = {
+    [`media_auth:https://old.example/${MAX_STORED_PAGES + 49}`]: {
+      [`https://cdn.example/${MAX_STORED_PAGES + 49}.mp4`]: [
+        { name: "Authorization", value: "Bearer session-only" },
+      ],
+    },
+  };
+  const previousChrome = globalThis.chrome;
+  try {
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async (key) => (typeof key === "string" ? { [key]: storageBacking[key] } : { ...storageBacking }),
+          set: async (obj) => Object.assign(storageBacking, obj),
+          remove: async (keys) => {
+            for (const k of Array.isArray(keys) ? keys : [keys]) delete storageBacking[k];
+          },
+        },
+        session: {
+          get: async (key) => (typeof key === "string" ? { [key]: sessionBacking[key] } : { ...sessionBacking }),
+          set: async (obj) => Object.assign(sessionBacking, obj),
+          remove: async (keys) => {
+            for (const k of Array.isArray(keys) ? keys : [keys]) delete sessionBacking[k];
+          },
+        },
+      },
+      tabs: {
+        get: async (tabId) => ({ id: tabId, url: "https://live.example/watch" }),
+        onRemoved: { addListener: () => {} },
+        onReplaced: { addListener: () => {} },
+        onUpdated: { addListener: () => {} },
+      },
+      webRequest: {
+        onSendHeaders: { addListener: () => {} },
+        onHeadersReceived: { addListener: () => {} },
+        onErrorOccurred: { addListener: () => {} },
+      },
+    };
+
+    const url = new URL("../src/media-sniffer.js", import.meta.url);
+    url.searchParams.set("_t", String(Math.random()));
+    const mod = await import(url.href);
+    mod.registerSnifferListeners(() => {});
+
+    await mod.recordDetectedMedia(99, {
+      url: "https://live.cdn/video.mp4",
+      detectedAt: now,
+      requestHeaders: [{ name: "Authorization", value: "Bearer live" }],
+      responseHeaders: [],
+    });
+    await mod.restoreMedia();
+
+    assert.equal(mod.getMediaCount(99), 1);
+    assert.equal(mod.getDetectedMedia(99).has("https://live.cdn/video.mp4"), true);
+
+    const remainingStored = Object.keys(storageBacking).filter((k) => k.startsWith("media_page:"));
+    assert.equal(remainingStored.length, MAX_STORED_PAGES - 1);
+    assert.equal("media_page:https://old.example/0" in storageBacking, false);
+    assert.equal(`media_page:https://old.example/${MAX_STORED_PAGES + 49}` in storageBacking, true);
+
+    const newest = mod.getDetectedMediaForUrl(`https://old.example/${MAX_STORED_PAGES + 49}`);
+    assert.deepEqual(newest.get(`https://cdn.example/${MAX_STORED_PAGES + 49}.mp4`).requestHeaders, [
+      { name: "Referer", value: `https://old.example/${MAX_STORED_PAGES + 49}` },
+      { name: "Authorization", value: "Bearer session-only" },
+    ]);
   } finally {
     if (previousChrome === undefined) delete globalThis.chrome;
     else globalThis.chrome = previousChrome;

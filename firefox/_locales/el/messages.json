@@ -285,6 +285,39 @@
     "message": "Βρέθηκε στη σελίδα"
   },
   "popup_manifest_gone": {
-    "message": "Η λίστα βρέθηκε σε σελίδα που έχει φορτώσει ξανά — ανοίξτε την πάλι"
+    "message": "Η λίστα βρέθηκε σε σελίδα που έχει φορτώσει ξανά. Ανοίξτε την πάλι"
+  },
+  "popup_open_app_short": {
+    "message": "Άνοιγμα εφαρμογής"
+  },
+  "popup_deep_search_short": {
+    "message": "Βαθιά αναζήτηση"
+  },
+  "popup_h264_short": {
+    "message": "Επιβολή H.264"
+  },
+  "popup_settings": {
+    "message": "Ρυθμίσεις"
+  },
+  "popup_internal_title": {
+    "message": "Αυτή η σελίδα δεν μπορεί να σαρωθεί"
+  },
+  "popup_internal_hint": {
+    "message": "Ανοίξτε έναν ιστότοπο για ανίχνευση βίντεο και ήχου."
+  },
+  "popup_err_unauthorized": {
+    "message": "Η σύνδεση έληξε. Άνοιξε τις Ρυθμίσεις για νέα σύνδεση."
+  },
+  "popup_open_settings": {
+    "message": "Άνοιγμα Ρυθμίσεων"
+  },
+  "popup_err_timeout": {
+    "message": "Το LibreGet άργησε να απαντήσει. Έλεγξε την ουρά της εφαρμογής πριν δοκιμάσεις ξανά."
+  },
+  "popup_err_rejected": {
+    "message": "Το LibreGet απέρριψε το αίτημα."
+  },
+  "popup_sent_via_link": {
+    "message": "Στάλθηκε μέσω συνδέσμου (χωρίς cookies)"
   }
 }

@@ -18,7 +18,7 @@ export function resolveAgainst(baseUrl, uri) {
 
 // Segment lines are the non-empty lines that don't start with '#'. A master
 // playlist's lines point at other playlists rather than at media, so callers
-// must resolve the variant first — isMediaPlaylist() says which one this is.
+// must resolve the variant first: isMediaPlaylist() says which one this is.
 export function parseSegmentUris(manifestText, baseUrl) {
   if (typeof manifestText !== "string" || manifestText === "") return [];
   const out = [];
@@ -37,7 +37,7 @@ export function isMediaPlaylist(manifestText) {
 }
 
 // Averages the samples we actually got rather than assuming every HEAD
-// succeeded — a CDN that refuses HEAD on some segments shouldn't skew the
+// succeeded: a CDN that refuses HEAD on some segments shouldn't skew the
 // estimate to zero. Returns null when nothing usable came back, so the caller
 // can keep showing no size instead of showing a wrong one.
 export function estimateTotalBytes(sampleSizes, segmentCount) {
@@ -50,10 +50,20 @@ export function estimateTotalBytes(sampleSizes, segmentCount) {
   return Math.round(average * segmentCount);
 }
 
+function isHttpUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 async function headContentLength(url, fetchImpl, referer) {
+  if (!isHttpUrl(url)) return null;
   try {
     const headers = referer ? { Referer: referer } : undefined;
-    const response = await fetchImpl(url, { method: "HEAD", headers });
+    const response = await fetchImpl(url, { method: "HEAD", redirect: "error", headers });
     if (!response?.ok) return null;
     const value = response.headers?.get?.("content-length");
     const parsed = parseInt(value, 10);
@@ -72,11 +82,12 @@ export async function estimateHlsSize(manifestUrl, options = {}) {
     sampleCount = DEFAULT_SAMPLE_COUNT,
     referer = "",
   } = options;
-  if (!fetchImpl || !manifestUrl) return null;
+  if (!fetchImpl || !manifestUrl || !isHttpUrl(manifestUrl)) return null;
 
   let text;
   try {
     const response = await fetchImpl(manifestUrl, {
+      redirect: "error",
       headers: referer ? { Referer: referer } : undefined,
     });
     if (!response?.ok) return null;

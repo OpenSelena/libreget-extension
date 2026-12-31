@@ -16,15 +16,14 @@
 export const STORAGE_KEY_ENDPOINT = "bridge_endpoint";
 export const STORAGE_KEY_TOKEN = "bridge_token";
 export const STORAGE_KEY_AUTO_CAPTURE_COOKIES = "auto_capture_cookies";
-// Name of the low-frequency autopair alarm owned by background.js. Exported
-// so the 401 recovery path below can re-arm it without duplicating the name.
+// Legacy autopair alarm name kept so background.js can clear stale alarms on wake.
 export const AUTOPAIR_ALARM_NAME = "libreget-autopair";
 const HEALTH_TIMEOUT_MS = 1500;
 const ENQUEUE_TIMEOUT_MS = 8000;
 const PROTOCOL_VERSION = 1;
 const DEFAULT_ENDPOINT = "http://127.0.0.1:47720";
-// Mirrors `PORT_RANGE` in src-tauri/src/local_bridge.rs — kept narrow so the
-// auto-discovery probe is fast.
+const EXPECTED_SERVICE_ID = "libreget";
+// Mirrors `PORT_RANGE` in src-tauri/src/local_bridge.rs.
 export const DEFAULT_PORT_RANGE = [
   47720, 47721, 47722, 47723, 47724, 47725, 47726, 47727, 47728, 47729,
 ];
@@ -39,13 +38,18 @@ export function trimEndpoint(value) {
   return trimmed;
 }
 
-// The desktop bridge only listens on loopback, so the token and cookies must
-// never be sent anywhere else.
+// The desktop bridge only listens on plain HTTP loopback, so the token and
+// cookies must never be sent anywhere else.
 export function isLoopbackEndpoint(value) {
+  if (typeof value !== "string") return false;
+  const raw = value.trim();
+  if (!raw) return false;
+  // Reject double trailing slashes (e.g. http://127.0.0.1:47720//) before trimming.
+  if (raw.endsWith("//")) return false;
   try {
-    const url = new URL(trimEndpoint(value));
+    const url = new URL(trimEndpoint(raw));
     return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.protocol === "http:" &&
       ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
       !url.username &&
       !url.password &&
@@ -89,10 +93,10 @@ export async function saveBridgeConfig(
 }
 
 export async function loadAutoCaptureCookies({ storage = globalThis.chrome?.storage?.local } = {}) {
-  if (!storage?.get) return true;
+  if (!storage?.get) return false;
   return new Promise((resolve) => {
     storage.get([STORAGE_KEY_AUTO_CAPTURE_COOKIES], (items) => {
-      resolve(items?.[STORAGE_KEY_AUTO_CAPTURE_COOKIES] !== false);
+      resolve(items?.[STORAGE_KEY_AUTO_CAPTURE_COOKIES] === true);
     });
   });
 }
@@ -107,10 +111,8 @@ export async function saveAutoCaptureCookies(
   });
 }
 
-// Forget the stored token (keep the endpoint — it's still valid). Used when
-// the desktop app rejects our bearer, e.g. after the user rotated the token
-// in Settings; keeping the stale token around would leave this browser
-// permanently unable to re-pair.
+// Forget the stored token (keep the endpoint, it's still valid). Used when
+// the desktop app rejects our bearer after token rotation or reset.
 export async function clearStoredToken({ storage = globalThis.chrome?.storage?.local } = {}) {
   if (!storage?.set) return false;
   return new Promise((resolve) => {
@@ -118,21 +120,11 @@ export async function clearStoredToken({ storage = globalThis.chrome?.storage?.l
   });
 }
 
-// 401/403 from the bridge means our token is stale (rotated or reset on the
-// desktop side). Clear it and re-arm the autopair alarm so the extension can
-// pick up a fresh token the next time the user opens a pairing window.
+// 401/403 from the bridge means our token is stale. Clear it so the user can
+// re-pair on the options page instead of staying locked out.
 async function handleUnauthorized(storage) {
   try {
     await clearStoredToken({ storage });
-  } catch {}
-  try {
-    const alarms = globalThis.chrome?.alarms;
-    if (alarms?.create) {
-      const existing = alarms.get ? await alarms.get(AUTOPAIR_ALARM_NAME) : null;
-      if (!existing) {
-        alarms.create(AUTOPAIR_ALARM_NAME, { periodInMinutes: 1 });
-      }
-    }
   } catch {}
 }
 
@@ -142,7 +134,9 @@ function withTimeout(promise, ms, controller) {
       try {
         controller?.abort();
       } catch {}
-      reject(new Error(`bridge timed out after ${ms}ms`));
+      const err = new Error(`bridge timed out after ${ms}ms`);
+      err.isTimeout = true;
+      reject(err);
     }, ms);
     promise.then(
       (value) => {
@@ -206,16 +200,26 @@ export async function checkBridgeHealth(
       return { ok: false, reason: "http-error", status: response.status };
     }
     const body = await response.json().catch(() => null);
-    return { ok: Boolean(body?.ok), version: body?.version ?? null };
+    if (typeof body?.service === "string" && body.service !== EXPECTED_SERVICE_ID) {
+      return { ok: false, reason: "wrong-service" };
+    }
+    return {
+      ok: Boolean(body?.ok),
+      version: body?.version ?? null,
+      service: typeof body?.service === "string" ? body.service : null,
+    };
   } catch (error) {
-    return { ok: false, reason: "fetch-failed", message: error?.message ?? String(error) };
+    return {
+      ok: false,
+      reason: error?.isTimeout ? "timeout" : "fetch-failed",
+      message: error?.message ?? String(error),
+    };
   }
 }
 
 // One-shot auto-pair. If we don't have a token yet, discover the bridge and
-// ask `/v1/pair`. That endpoint only returns the token while the user has
-// an active, single-use, ~120s pairing window open in the desktop app — so
-// this turns "find the token, copy, paste" into a single click in the app.
+// ask `/v1/pair`. That endpoint only returns the token while the user has an
+// active, single-use, ~120s pairing window open in the desktop app.
 export async function autoPair({
   fetchImpl = typeof fetch !== "undefined" ? fetch : null,
   storage = globalThis.chrome?.storage?.local,
@@ -233,9 +237,9 @@ export async function autoPair({
   if (!endpoint) return { ok: false, reason: "no-endpoint" };
   if (!isLoopbackEndpoint(endpoint)) return { ok: false, reason: "invalid-endpoint" };
 
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const ask = (method) =>
-    withTimeout(
+  const ask = (method) => {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    return withTimeout(
       fetchImpl(`${endpoint}/v1/pair`, {
         method,
         redirect: "error",
@@ -244,6 +248,7 @@ export async function autoPair({
       timeoutMs,
       controller
     );
+  };
   try {
     let response = await ask("POST");
     // LibreGet 1.0.1 and older only answer GET here.
@@ -308,7 +313,7 @@ export async function sendViaBridge(
   } catch (error) {
     return {
       ok: false,
-      reason: "fetch-failed",
+      reason: error?.isTimeout ? "timeout" : "fetch-failed",
       message: error?.message ?? String(error),
     };
   }
@@ -321,8 +326,7 @@ export async function sendViaBridge(
   }
 
   if (response.status === 401 || response.status === 403) {
-    // Stale token (rotated/reset in the app) — drop it and re-arm autopair
-    // so this browser can pair again instead of being locked out forever.
+    // Stale token (rotated/reset in the app): drop it so this browser can re-pair.
     await handleUnauthorized(storage);
     return {
       ok: false,
@@ -403,7 +407,7 @@ export async function sendCookiesViaBridge(
   } catch (error) {
     return {
       ok: false,
-      reason: "fetch-failed",
+      reason: error?.isTimeout ? "timeout" : "fetch-failed",
       message: error?.message ?? String(error),
     };
   }
@@ -416,8 +420,7 @@ export async function sendCookiesViaBridge(
   }
 
   if (response.status === 401 || response.status === 403) {
-    // Stale token (rotated/reset in the app) — drop it and re-arm autopair
-    // so this browser can pair again instead of being locked out forever.
+    // Stale token (rotated/reset in the app): drop it so this browser can re-pair.
     await handleUnauthorized(storage);
     return {
       ok: false,

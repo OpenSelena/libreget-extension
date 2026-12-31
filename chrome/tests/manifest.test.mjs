@@ -55,9 +55,11 @@ test("declares platform-scoped host_permissions instead of a wildcard", async ()
     "*://*.tiktok.com/*",
     "*://*.twitter.com/*",
     "*://*.x.com/*",
+    "*://*.twimg.com/*",
     "*://*.reddit.com/*",
     "*://*.twitch.tv/*",
     "*://*.pinterest.com/*",
+    "*://*.pinimg.com/*",
     "*://bsky.app/*",
     "*://t.me/*",
     "*://*.vimeo.com/*",
@@ -97,7 +99,7 @@ test("declares host permission for Rocketseat so its cookies can be captured", a
   assert.ok(manifest.host_permissions.includes("*://*.rocketseat.com.br/*"));
 });
 
-test("keeps management as an optional permission, never a required one", async () => {
+test("does not declare management permission anywhere", async () => {
   const manifest = await readManifest();
 
   assert.ok(
@@ -105,12 +107,8 @@ test("keeps management as an optional permission, never a required one", async (
     "management must not be a required permission",
   );
   assert.ok(
-    Array.isArray(manifest.optional_permissions),
-    "optional_permissions must be an array",
-  );
-  assert.ok(
-    manifest.optional_permissions.includes("management"),
-    "optional_permissions must offer management for the extension backup page",
+    !(manifest.optional_permissions ?? []).includes("management"),
+    "management must not be requested after removing ext-backup",
   );
 });
 
@@ -134,8 +132,18 @@ test("the firefox manifest keeps the permissions deep search depends on", async 
   );
 
   assert.ok(firefox.permissions.includes("scripting"));
+  assert.ok(firefox.permissions.includes("menus"));
+  assert.ok(!firefox.permissions.includes("contextMenus"));
   assert.ok(firefox.optional_host_permissions.includes("*://*/*"));
-  // MAIN-world content scripts need Firefox 128, but the toggle hides itself
-  // below that, so the floor stays where it is and nobody loses the extension.
-  assert.equal(firefox.browser_specific_settings.gecko.strict_min_version, "109.0");
+  assert.ok(firefox.host_permissions.includes("*://*.twimg.com/*"));
+  assert.ok(firefox.host_permissions.includes("*://*.pinimg.com/*"));
+  assert.ok(!firefox.host_permissions.includes("*://*.ytimg.com/*"));
+  // background.scripts type: "module" requires 112+; optional_host_permissions
+  // and MAIN-world content scripts require Firefox 128+.
+  assert.equal(firefox.browser_specific_settings.gecko.strict_min_version, "128.0");
+});
+
+test("neither manifest declares unused ytimg host permission", async () => {
+  const chrome = await readManifest();
+  assert.ok(!chrome.host_permissions.includes("*://*.ytimg.com/*"));
 });

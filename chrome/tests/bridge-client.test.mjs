@@ -70,10 +70,10 @@ test("saveBridgeConfig writes trimmed values", async () => {
 test("checkBridgeHealth returns ok when /v1/health responds with ok=true", async () => {
   const fetchImpl = async (url) => {
     assert.equal(url, "http://127.0.0.1:47720/v1/health");
-    return { ok: true, json: async () => ({ ok: true, version: "0.5.3" }) };
+    return { ok: true, json: async () => ({ ok: true, service: "libreget", version: "1.0.2" }) };
   };
   const result = await checkBridgeHealth("http://127.0.0.1:47720", { fetchImpl });
-  assert.deepEqual(result, { ok: true, version: "0.5.3" });
+  assert.deepEqual(result, { ok: true, version: "1.0.2", service: "libreget" });
 });
 
 test("checkBridgeHealth surfaces a clean failure when fetch rejects", async () => {
@@ -238,25 +238,54 @@ test("sendViaBridge bubbles up app-level error code on a 4xx response", async ()
   assert.equal(result.message, "bad URL");
 });
 
-test("loadAutoCaptureCookies defaults to true and saveAutoCaptureCookies persists false", async () => {
+test("loadAutoCaptureCookies defaults to false (opt-in) and saveAutoCaptureCookies persists true/false", async () => {
   const storage = fakeStorage();
+  assert.equal(await loadAutoCaptureCookies({ storage }), false);
+  await saveAutoCaptureCookies(true, { storage });
+  assert.equal(storage.data[STORAGE_KEY_AUTO_CAPTURE_COOKIES], true);
   assert.equal(await loadAutoCaptureCookies({ storage }), true);
   await saveAutoCaptureCookies(false, { storage });
   assert.equal(storage.data[STORAGE_KEY_AUTO_CAPTURE_COOKIES], false);
   assert.equal(await loadAutoCaptureCookies({ storage }), false);
-  await saveAutoCaptureCookies(true, { storage });
-  assert.equal(await loadAutoCaptureCookies({ storage }), true);
 });
 
-test("isLoopbackEndpoint accepts only bare local addresses", () => {
+test("isLoopbackEndpoint accepts only bare http local addresses", () => {
   assert.equal(isLoopbackEndpoint("http://127.0.0.1:47720"), true);
   assert.equal(isLoopbackEndpoint("http://localhost:47720/"), true);
   assert.equal(isLoopbackEndpoint("http://[::1]:47720"), true);
+  assert.equal(isLoopbackEndpoint("https://127.0.0.1:47720"), false);
+  assert.equal(isLoopbackEndpoint("http://127.0.0.1:47720//"), false);
   assert.equal(isLoopbackEndpoint("http://192.168.1.5:47720"), false);
   assert.equal(isLoopbackEndpoint("http://127.0.0.1.evil.com"), false);
   assert.equal(isLoopbackEndpoint("http://user@127.0.0.1:47720"), false);
   assert.equal(isLoopbackEndpoint("http://127.0.0.1:47720/path"), false);
   assert.equal(isLoopbackEndpoint("127.0.0.1:47720"), false);
+});
+
+test("checkBridgeHealth rejects a mismatched service identifier", async () => {
+  const fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({ ok: true, service: "other-app", version: "1.0.0" }),
+  });
+  const result = await checkBridgeHealth("http://127.0.0.1:47720", { fetchImpl });
+  assert.deepEqual(result, { ok: false, reason: "wrong-service" });
+});
+
+test("sendViaBridge reports timeout separately from network errors", async () => {
+  const fetchImpl = async (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  const result = await sendViaBridge(
+    { url: "https://example.com" },
+    {
+      fetchImpl,
+      timeoutMs: 15,
+      config: { endpoint: "http://127.0.0.1:47720", token: "tok" },
+    }
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "timeout");
 });
 
 test("a non-loopback endpoint is never saved or contacted", async () => {

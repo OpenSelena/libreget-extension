@@ -1,14 +1,14 @@
 {
   "name": "libreget-extension",
-  "version": "0.4.10",
+  "version": "0.4.11",
   "description": "Official browser companion extension for LibreGet (Chrome, Edge, Firefox, Brave)",
   "type": "module",
   "scripts": {
     "test": "node --test chrome/tests/*.test.mjs",
     "sync": "node sync.mjs",
-    "build:chrome": "cd chrome && zip -FS -r ../dist/libreget-chrome-extension.zip . -x '*.git*' 'tests/*'",
-    "build:firefox": "cd firefox && zip -FS -r ../dist/libreget-firefox-extension.zip . -x '*.git*'",
-    "build": "mkdir -p dist && npm run build:chrome && npm run build:firefox"
+    "build:chrome": "mkdir -p dist && node chrome/scripts/package.mjs --output dist/libreget-chrome-extension.zip",
+    "build:firefox": "mkdir -p dist && cd firefox && zip -FS -r ../dist/libreget-firefox-extension.zip . -x '*.git*' 'docs/*' 'tests/*' 'scripts/*' 'package.json' '*.DS_Store'",
+    "build": "npm run build:chrome && npm run build:firefox"
   },
   "keywords": [
     "libreget",

@@ -286,5 +286,38 @@
   },
   "popup_manifest_gone": {
     "message": "該播放清單來自已重新載入的頁面，請重新開啟"
+  },
+  "popup_open_app_short": {
+    "message": "開啟應用程式"
+  },
+  "popup_deep_search_short": {
+    "message": "深度搜尋"
+  },
+  "popup_h264_short": {
+    "message": "強制使用 H.264"
+  },
+  "popup_settings": {
+    "message": "設定"
+  },
+  "popup_internal_title": {
+    "message": "無法偵測此頁面"
+  },
+  "popup_internal_hint": {
+    "message": "開啟網站即可偵測影片和音訊。"
+  },
+  "popup_err_unauthorized": {
+    "message": "配對已過期。請開啟設定重新配對。"
+  },
+  "popup_open_settings": {
+    "message": "開啟設定"
+  },
+  "popup_err_timeout": {
+    "message": "LibreGet 回應逾時。重試前請先檢查應用程式中的佇列。"
+  },
+  "popup_err_rejected": {
+    "message": "LibreGet 拒絕了要求。"
+  },
+  "popup_sent_via_link": {
+    "message": "已透過連結傳送（不含 Cookie）"
   }
 }

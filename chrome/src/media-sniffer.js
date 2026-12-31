@@ -76,12 +76,59 @@ const persistTimers = new Map();
 
 // Entries are normally removed in onHeadersReceived / onErrorOccurred, but a
 // redirected or cancelled request can leave one behind forever. Cap the map and
-// drop the oldest half when it fills up — insertion order is chronological.
+// drop the oldest half when it fills up; insertion order is chronological.
 export const MAX_PENDING_REQUESTS = 4096;
 // Infinite-scroll feeds share one query-stripped pageKey for 24h; bounding
-// entries and batching storage writes avoids multi-MB IDB churn while scrolling.
+// entries, pages, and batching storage writes avoids multi-MB IDB churn.
 export const MAX_MEDIA_PER_PAGE = 50;
+export const MAX_STORED_PAGES = 100;
 export const PERSIST_DEBOUNCE_MS = 1000;
+const STALE_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+const STORAGE_EXCLUDED_HEADERS = new Set(["cookie", "authorization"]);
+const SESSION_HEADER_PREFIX = "media_auth:";
+let lastStalePruneAt = 0;
+
+function getSessionStorage() {
+  return globalThis.browser?.storage?.session || globalThis.chrome?.storage?.session || null;
+}
+
+function extractSensitiveHeaders(headers) {
+  if (!Array.isArray(headers) || headers.length === 0) return [];
+  return headers.filter(
+    (h) => h && typeof h.name === "string" && STORAGE_EXCLUDED_HEADERS.has(h.name.trim().toLowerCase())
+  );
+}
+
+function evictStoredPage(pageKey) {
+  const timer = persistTimers.get(pageKey);
+  if (timer) {
+    clearTimeout(timer);
+    persistTimers.delete(pageKey);
+  }
+  chrome.storage.local.remove(storageKeyForPage(pageKey)).catch(() => {});
+  const session = getSessionStorage();
+  if (session?.remove) {
+    session.remove(`${SESSION_HEADER_PREFIX}${pageKey}`).catch(() => {});
+  }
+}
+
+function reattachSessionHeadersToMap(pageMap, sessionMap) {
+  if (!pageMap || !sessionMap || typeof sessionMap !== "object") return;
+  for (const [url, entry] of pageMap.entries()) {
+    const extra = sessionMap[url];
+    if (!Array.isArray(extra) || extra.length === 0 || !entry || typeof entry !== "object") continue;
+    const existing = Array.isArray(entry.requestHeaders) ? entry.requestHeaders : [];
+    const seen = new Set(existing.map((h) => h?.name?.trim?.().toLowerCase()).filter(Boolean));
+    const merged = existing.slice();
+    for (const h of extra) {
+      const key = h?.name?.trim?.().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(h);
+    }
+    pageMap.set(url, { ...entry, requestHeaders: merged });
+  }
+}
 
 export const IGNORED_RESOURCE_TYPES = Object.freeze(
   new Set([
@@ -142,6 +189,25 @@ export function filterRequestHeaders(headers) {
   return headers.filter((h) => h && typeof h.name === "string" && isAllowedHeader(h.name));
 }
 
+export function filterStoredRequestHeaders(headers) {
+  return filterRequestHeaders(headers).filter(
+    (h) => !STORAGE_EXCLUDED_HEADERS.has(h.name.trim().toLowerCase())
+  );
+}
+
+export function trimStoredPages(pagesMap, max = MAX_STORED_PAGES, onEvict = null) {
+  if (!pagesMap || pagesMap.size <= max) return 0;
+  const dropCount = pagesMap.size - max;
+  let dropped = 0;
+  for (const key of pagesMap.keys()) {
+    if (dropped >= dropCount) break;
+    pagesMap.delete(key);
+    if (onEvict) onEvict(key);
+    dropped++;
+  }
+  return dropped;
+}
+
 export function isIgnoredResourceType(type) {
   return typeof type === "string" && IGNORED_RESOURCE_TYPES.has(type);
 }
@@ -151,7 +217,7 @@ export function compactMediaEntry(entry) {
   const hasResponseHeaders = Array.isArray(entry.responseHeaders) && entry.responseHeaders.length > 0;
   const rawReq = entry.requestHeaders;
   const hasRequestHeaders = Array.isArray(rawReq) && rawReq.length > 0;
-  const filteredReq = hasRequestHeaders ? filterRequestHeaders(rawReq) : null;
+  const filteredReq = hasRequestHeaders ? filterStoredRequestHeaders(rawReq) : null;
   const reqChanged = hasRequestHeaders && filteredReq.length !== rawReq.length;
   if (!hasResponseHeaders && !reqChanged) return entry;
   return {
@@ -185,13 +251,8 @@ export function getDetectedMediaForUrl(url) {
 export function clearTabMedia(tabId) {
   const pageKey = tabPageKeys.get(tabId);
   if (!pageKey) return;
-  const timer = persistTimers.get(pageKey);
-  if (timer) {
-    clearTimeout(timer);
-    persistTimers.delete(pageKey);
-  }
   detectedMedia.delete(pageKey);
-  chrome.storage.local.remove(storageKeyForPage(pageKey)).catch(() => {});
+  evictStoredPage(pageKey);
 }
 
 export function getMediaCount(tabId) {
@@ -281,9 +342,45 @@ function isPlatformCdnFragment(url, contentType, contentLength) {
 function writePageToStorage(pageKey) {
   const media = detectedMedia.get(pageKey);
   if (!media || media.size === 0) return;
-  const arr = Array.from(media.entries());
+  const sessionHeaders = {};
+  const arr = Array.from(media.entries(), ([url, entry]) => {
+    const sensitive = extractSensitiveHeaders(entry?.requestHeaders);
+    if (sensitive.length > 0) sessionHeaders[url] = sensitive;
+    return [url, compactMediaEntry(entry)];
+  });
   const payload = { media: arr, savedAt: Date.now() };
   chrome.storage.local.set({ [storageKeyForPage(pageKey)]: payload }).catch(() => {});
+  const session = getSessionStorage();
+  if (session?.set) {
+    const key = `${SESSION_HEADER_PREFIX}${pageKey}`;
+    if (Object.keys(sessionHeaders).length > 0) {
+      session.set({ [key]: sessionHeaders }).catch(() => {});
+    } else if (session.remove) {
+      session.remove(key).catch(() => {});
+    }
+  }
+}
+
+async function pruneStaleStoredPagesIfDue() {
+  const now = Date.now();
+  if (now - lastStalePruneAt < STALE_PRUNE_INTERVAL_MS) return;
+  lastStalePruneAt = now;
+  try {
+    const data = await chrome.storage.local.get(null);
+    const { stale } = classifyStoredPages(data, now);
+    if (stale.length > 0) {
+      await chrome.storage.local.remove(stale).catch(() => {});
+      const session = getSessionStorage();
+      if (session?.remove) {
+        const sessionKeys = stale
+          .map((k) => (k.startsWith("media_page:") ? `${SESSION_HEADER_PREFIX}${k.slice("media_page:".length)}` : null))
+          .filter(Boolean);
+        if (sessionKeys.length > 0) {
+          await session.remove(sessionKeys).catch(() => {});
+        }
+      }
+    }
+  } catch {}
 }
 
 function schedulePersistPage(pageKey) {
@@ -291,6 +388,7 @@ function schedulePersistPage(pageKey) {
   const timer = setTimeout(() => {
     persistTimers.delete(pageKey);
     writePageToStorage(pageKey);
+    void pruneStaleStoredPagesIfDue();
   }, PERSIST_DEBOUNCE_MS);
   if (typeof timer?.unref === "function") timer.unref();
   persistTimers.set(pageKey, timer);
@@ -361,10 +459,52 @@ export function mergeStoredMedia(target, pageKey, storedEntries, max = MAX_MEDIA
 export async function restoreMedia() {
   try {
     const data = await chrome.storage.local.get(null);
+    const session = getSessionStorage();
+    const sessionData = session?.get ? await session.get(null).catch(() => ({})) : {};
     const { valid, stale } = classifyStoredPages(data, Date.now());
+    const liveEntries = new Map(detectedMedia.entries());
+    const liveKeys = new Set(liveEntries.keys());
+
+    valid.sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0));
+
+    const nonLive = [];
     for (const entry of valid) {
+      if (liveKeys.has(entry.pageKey)) {
+        try {
+          mergeStoredMedia(detectedMedia, entry.pageKey, entry.media);
+          reattachSessionHeadersToMap(
+            detectedMedia.get(entry.pageKey),
+            sessionData?.[`${SESSION_HEADER_PREFIX}${entry.pageKey}`]
+          );
+          if (needsStoredCompaction(entry.media)) {
+            schedulePersistPage(entry.pageKey);
+          }
+        } catch {
+          stale.push(entry.storageKey);
+        }
+      } else {
+        nonLive.push(entry);
+      }
+    }
+
+    const room = Math.max(0, MAX_STORED_PAGES - liveKeys.size);
+    const overflowCount = Math.max(0, nonLive.length - room);
+    for (let i = 0; i < overflowCount; i++) {
+      stale.push(nonLive[i].storageKey);
+    }
+    const keptNonLive = nonLive.slice(overflowCount);
+
+    // Re-insert kept stored pages oldest-first, then move live pages to the end
+    // so live detections are never evicted by stored history.
+    const liveSnapshot = Array.from(liveKeys, (key) => [key, detectedMedia.get(key)]);
+    detectedMedia.clear();
+    for (const entry of keptNonLive) {
       try {
         mergeStoredMedia(detectedMedia, entry.pageKey, entry.media);
+        reattachSessionHeadersToMap(
+          detectedMedia.get(entry.pageKey),
+          sessionData?.[`${SESSION_HEADER_PREFIX}${entry.pageKey}`]
+        );
         if (needsStoredCompaction(entry.media)) {
           schedulePersistPage(entry.pageKey);
         }
@@ -372,16 +512,30 @@ export async function restoreMedia() {
         stale.push(entry.storageKey);
       }
     }
+    for (const [key, map] of liveSnapshot) {
+      if (map) detectedMedia.set(key, map);
+    }
+
     if (stale.length > 0) {
       await chrome.storage.local.remove(stale).catch(() => {});
+      if (session?.remove) {
+        const sessionKeys = stale
+          .map((k) => (k.startsWith("media_page:") ? `${SESSION_HEADER_PREFIX}${k.slice("media_page:".length)}` : null))
+          .filter(Boolean);
+        if (sessionKeys.length > 0) {
+          await session.remove(sessionKeys).catch(() => {});
+        }
+      }
     }
+    trimStoredPages(detectedMedia, MAX_STORED_PAGES, evictStoredPage);
+    lastStalePruneAt = Date.now();
   } catch {}
 }
 
 // Must be called synchronously while the service worker module is evaluated.
 // In MV3 an event only wakes a terminated worker back up if its listener was
 // registered during that first synchronous pass, so registration can never wait
-// on a promise — the enable check lives inside each handler instead.
+// on a promise; the enable check lives inside each handler instead.
 // Files the entry under the tab's page key and persists the page. Shared by the
 // webRequest sniffer and by deep search, which finds media the network layer
 // never sees. Resolves to false when the tab has no usable page key (an
@@ -391,13 +545,16 @@ export async function recordDetectedMedia(tabId, entry) {
   const pageKey = await resolveTabPageKey(tabId);
   if (!pageKey) return false;
   let pageMap = detectedMedia.get(pageKey);
-  if (!pageMap) {
+  if (pageMap) {
+    detectedMedia.delete(pageKey);
+  } else {
     pageMap = new Map();
-    detectedMedia.set(pageKey, pageMap);
   }
+  detectedMedia.set(pageKey, pageMap);
   if (pageMap.has(entry.url)) pageMap.delete(entry.url);
   pageMap.set(entry.url, entry);
   trimPageMedia(pageMap);
+  trimStoredPages(detectedMedia, MAX_STORED_PAGES, evictStoredPage);
   schedulePersistPage(pageKey);
   return true;
 }
@@ -478,7 +635,7 @@ export function registerSnifferListeners(onMediaDetected) {
 
       // The user's regex table gets the first and last word. A block rule kills
       // the request outright; an accept rule bypasses every heuristic below,
-      // because its whole purpose is to catch what the heuristics miss — an
+      // because its whole purpose is to catch what the heuristics miss: an
       // Instagram byte-range fragment, say, which isPlatformCdnFragment drops
       // and which the accept rule rewrites into the URL of the whole file.
       const regexResult = applyRegexRules(url, getCompiledRegexRules());
@@ -558,6 +715,14 @@ export function registerSnifferListeners(onMediaDetected) {
   chrome.tabs.onRemoved.addListener((tabId) => {
     tabPageKeys.delete(tabId);
   });
+
+  if (chrome.tabs.onReplaced && typeof chrome.tabs.onReplaced.addListener === "function") {
+    chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
+      const pageKey = tabPageKeys.get(removedTabId);
+      tabPageKeys.delete(removedTabId);
+      if (pageKey) tabPageKeys.set(addedTabId, pageKey);
+    });
+  }
 
   chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (changeInfo.url) {

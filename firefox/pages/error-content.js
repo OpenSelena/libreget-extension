@@ -79,7 +79,9 @@ export function sanitizeInstallUrl(candidate) {
   }
   try {
     const parsed = new URL(candidate.trim());
-    if (parsed.protocol === "https:" && (parsed.hostname === "github.com" || parsed.hostname === "libreget.org")) {
+    const isProjectRepo = parsed.hostname === "github.com" &&
+      (parsed.pathname === "/OpenSelena/libreget" || parsed.pathname.startsWith("/OpenSelena/libreget/"));
+    if (parsed.protocol === "https:" && isProjectRepo) {
       return parsed.href;
     }
   } catch {

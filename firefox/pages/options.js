@@ -275,6 +275,7 @@ if (typeof document !== "undefined") {
   const testBtn = document.getElementById("test");
   const pairNowBtn = document.getElementById("pair-now");
   const statusEl = document.getElementById("status");
+  const pageHead = document.getElementById("page-head");
   const pageTitle = document.getElementById("page-title");
   const discoveryEl = document.getElementById("discovery-status");
   const discoveryMessage = document.getElementById("discovery-message");
@@ -346,7 +347,8 @@ if (typeof document !== "undefined") {
   function showPairingState(hasToken) {
     const view = describePairingState(hasToken);
     document.body.dataset.pairing = view.state;
-    pageTitle.textContent = hasToken ? "Connected" : "Pair browser";
+    if (pageHead) pageHead.hidden = hasToken;
+    if (!hasToken && pageTitle) pageTitle.textContent = "Pair browser";
     pairNowBtn.textContent = view.pairLabel;
     pairNowBtn.className = view.pairClass;
     settingsCard.insertBefore(pairRow, hasToken ? advancedDetails : cookieRow);

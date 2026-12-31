@@ -381,7 +381,7 @@ if (typeof document !== "undefined") {
         `Found LibreGet${versionSuffix} on ${found.endpoint}. Paste the token from LibreGet → Settings → Network → Browser extension to finish.`
       );
       endpointHint.textContent =
-        "Auto-detected — change only if your LibreGet runs on a different host.";
+        "Auto-detected — change only if your LibreGet runs on a different port.";
       return;
     }
 
@@ -421,7 +421,10 @@ if (typeof document !== "undefined") {
       setStatus("Paste the pairing token first.", "error");
       return;
     }
-    await saveBridgeConfig({ endpoint, token });
+    if (!(await saveBridgeConfig({ endpoint, token }))) {
+      setStatus("The endpoint must be a local address, like http://127.0.0.1:47720.", "error");
+      return;
+    }
     setStatus("Saved. The extension will use this token from now on.", "ok");
   });
 

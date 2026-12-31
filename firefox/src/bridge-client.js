@@ -39,6 +39,25 @@ export function trimEndpoint(value) {
   return trimmed;
 }
 
+// The desktop bridge only listens on loopback, so the token and cookies must
+// never be sent anywhere else.
+export function isLoopbackEndpoint(value) {
+  try {
+    const url = new URL(trimEndpoint(value));
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+      !url.username &&
+      !url.password &&
+      url.pathname === "/" &&
+      !url.search &&
+      !url.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function loadBridgeConfig({ storage = globalThis.chrome?.storage?.local } = {}) {
   if (!storage?.get) {
     return { endpoint: "", token: "" };
@@ -57,6 +76,7 @@ export async function saveBridgeConfig(
   { storage = globalThis.chrome?.storage?.local } = {}
 ) {
   if (!storage?.set) return false;
+  if (trimEndpoint(endpoint) && !isLoopbackEndpoint(endpoint)) return false;
   return new Promise((resolve) => {
     storage.set(
       {
@@ -169,12 +189,14 @@ export async function checkBridgeHealth(
   if (!fetchImpl) return { ok: false, reason: "no-fetch" };
   const target = trimEndpoint(endpoint);
   if (!target) return { ok: false, reason: "no-endpoint" };
+  if (!isLoopbackEndpoint(target)) return { ok: false, reason: "invalid-endpoint" };
 
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   try {
     const response = await withTimeout(
       fetchImpl(`${target}/v1/health`, {
         method: "GET",
+        redirect: "error",
         signal: controller?.signal,
       }),
       timeoutMs,
@@ -209,11 +231,16 @@ export async function autoPair({
   if (discovered?.endpoint) endpoint = discovered.endpoint;
   endpoint = trimEndpoint(endpoint);
   if (!endpoint) return { ok: false, reason: "no-endpoint" };
+  if (!isLoopbackEndpoint(endpoint)) return { ok: false, reason: "invalid-endpoint" };
 
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   try {
     const response = await withTimeout(
-      fetchImpl(`${endpoint}/v1/pair`, { method: "POST", signal: controller?.signal }),
+      fetchImpl(`${endpoint}/v1/pair`, {
+        method: "POST",
+        redirect: "error",
+        signal: controller?.signal,
+      }),
       timeoutMs,
       controller
     );
@@ -248,6 +275,9 @@ export async function sendViaBridge(
   if (!endpoint) {
     return { ok: false, reason: "missing-endpoint" };
   }
+  if (!isLoopbackEndpoint(endpoint)) {
+    return { ok: false, reason: "invalid-endpoint" };
+  }
   if (!token) {
     return { ok: false, reason: "missing-token" };
   }
@@ -260,6 +290,7 @@ export async function sendViaBridge(
     response = await withTimeout(
       fetchImpl(`${endpoint}/v1/enqueue`, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
@@ -336,6 +367,9 @@ export async function sendCookiesViaBridge(
   if (!endpoint) {
     return { ok: false, reason: "missing-endpoint" };
   }
+  if (!isLoopbackEndpoint(endpoint)) {
+    return { ok: false, reason: "invalid-endpoint" };
+  }
   if (!token) {
     return { ok: false, reason: "missing-token" };
   }
@@ -351,6 +385,7 @@ export async function sendCookiesViaBridge(
     response = await withTimeout(
       fetchImpl(`${endpoint}/v1/cookies`, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,

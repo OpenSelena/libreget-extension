@@ -10,6 +10,9 @@ import {
   checkBridgeHealth,
   discoverBridgeEndpoint,
   sendViaBridge,
+  sendCookiesViaBridge,
+  autoPair,
+  isLoopbackEndpoint,
   STORAGE_KEY_ENDPOINT,
   STORAGE_KEY_TOKEN,
   STORAGE_KEY_AUTO_CAPTURE_COOKIES,
@@ -245,3 +248,45 @@ test("loadAutoCaptureCookies defaults to true and saveAutoCaptureCookies persist
   assert.equal(await loadAutoCaptureCookies({ storage }), true);
 });
 
+test("isLoopbackEndpoint accepts only bare local addresses", () => {
+  assert.equal(isLoopbackEndpoint("http://127.0.0.1:47720"), true);
+  assert.equal(isLoopbackEndpoint("http://localhost:47720/"), true);
+  assert.equal(isLoopbackEndpoint("http://[::1]:47720"), true);
+  assert.equal(isLoopbackEndpoint("http://192.168.1.5:47720"), false);
+  assert.equal(isLoopbackEndpoint("http://127.0.0.1.evil.com"), false);
+  assert.equal(isLoopbackEndpoint("http://user@127.0.0.1:47720"), false);
+  assert.equal(isLoopbackEndpoint("http://127.0.0.1:47720/path"), false);
+  assert.equal(isLoopbackEndpoint("127.0.0.1:47720"), false);
+});
+
+test("a non-loopback endpoint is never saved or contacted", async () => {
+  const fetchImpl = async () => { throw new Error("should not call"); };
+  const config = { endpoint: "http://example.com", token: "tok" };
+  const storage = fakeStorage();
+
+  assert.equal(await saveBridgeConfig(config, { storage }), false);
+  assert.deepEqual(storage.data, {});
+  assert.equal((await checkBridgeHealth(config.endpoint, { fetchImpl })).reason, "invalid-endpoint");
+  assert.equal((await sendViaBridge({}, { fetchImpl, config })).reason, "invalid-endpoint");
+  assert.equal((await sendCookiesViaBridge([], { fetchImpl, config })).reason, "invalid-endpoint");
+});
+
+test("every bridge request refuses redirects", async () => {
+  const redirects = {};
+  const fetchImpl = async (url, init) => {
+    redirects[new URL(url).pathname] = init.redirect;
+    return { ok: true, status: 200, json: async () => ({ ok: true, token: "tok" }) };
+  };
+  const config = { endpoint: "http://127.0.0.1:47720", token: "tok" };
+
+  await autoPair({ fetchImpl, storage: fakeStorage(), force: true });
+  await sendViaBridge({}, { fetchImpl, config });
+  await sendCookiesViaBridge([], { fetchImpl, config });
+
+  assert.deepEqual(redirects, {
+    "/v1/health": "error",
+    "/v1/pair": "error",
+    "/v1/enqueue": "error",
+    "/v1/cookies": "error",
+  });
+});

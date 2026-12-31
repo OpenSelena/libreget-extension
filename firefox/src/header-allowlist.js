@@ -25,6 +25,7 @@ export function isAllowedHeader(name) {
   if (typeof name !== "string") return false;
   const lower = name.trim().toLowerCase();
   if (!lower) return false;
+  if (lower.startsWith("x-forwarded-")) return false;
   if (ALLOWED_HEADERS.includes(lower)) return true;
   return lower.startsWith("x-") && ALLOWED_X_HEADER.test(lower);
 }

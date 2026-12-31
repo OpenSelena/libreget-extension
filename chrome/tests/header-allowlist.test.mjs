@@ -24,6 +24,7 @@ test("isAllowedHeader rejects fingerprinting and transport headers", () => {
   assert.equal(isAllowedHeader("sec-ch-ua-platform"), false);
   assert.equal(isAllowedHeader("user-agent"), false);
   assert.equal(isAllowedHeader("x-requested-with"), false);
+  assert.equal(isAllowedHeader("x-forwarded-access-token"), false);
   assert.equal(isAllowedHeader(""), false);
   assert.equal(isAllowedHeader(null), false);
   assert.equal(isAllowedHeader(42), false);
